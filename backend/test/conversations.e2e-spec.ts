@@ -104,6 +104,108 @@ describe('Conversations (e2e)', () => {
     });
   });
 
+  describe('expiration de la session', () => {
+    const expire = (sessionId: string) =>
+      t.prisma.anonymousSession.update({
+        where: { id: sessionId },
+        data: { expiresAt: new Date(Date.now() - 1000) },
+      });
+
+    it('ne donne plus acces a rien une fois la session expiree', async () => {
+      const { id, sessionId } = await newConversation();
+      const message = await t.prisma.message.create({
+        data: { conversationId: id, role: 'ASSISTANT', content: 'ok' },
+      });
+      await expire(sessionId);
+
+      const session = { 'x-session-id': sessionId };
+      const url = `/api/v1/conversations/${id}`;
+      await request(t.http).get(url).set(session).expect(404);
+      await request(t.http).delete(url).set(session).expect(404);
+      await ask(id, sessionId, { content: QUESTION }).expect(404);
+      await request(t.http)
+        .post('/api/v1/feedback')
+        .set(session)
+        .send({ messageId: message.id, rating: 5, helpful: true })
+        .expect(404);
+      const list = await request(t.http)
+        .get('/api/v1/conversations')
+        .set(session)
+        .expect(200);
+      expect(list.body).toEqual([]);
+    });
+
+    it('ouvre une nouvelle session au lieu de ranimer une session expiree', async () => {
+      const { sessionId } = await newConversation();
+      await expire(sessionId);
+      const { body } = await request(t.http)
+        .post('/api/v1/conversations')
+        .send({ sessionId })
+        .expect(201);
+      expect(body.sessionId).not.toBe(sessionId);
+    });
+
+    it('repousse la date limite quand la session sert encore', async () => {
+      const { id, sessionId } = await newConversation();
+      const soon = new Date(Date.now() + 60_000);
+      const limit = async () =>
+        (
+          await t.prisma.anonymousSession.findUniqueOrThrow({
+            where: { id: sessionId },
+          })
+        ).expiresAt.getTime();
+      const shorten = () =>
+        t.prisma.anonymousSession.update({
+          where: { id: sessionId },
+          data: { expiresAt: soon },
+        });
+
+      await shorten();
+      await ask(id, sessionId, { content: QUESTION }).expect(201);
+      expect(await limit()).toBeGreaterThan(soon.getTime());
+
+      await shorten();
+      await request(t.http)
+        .post('/api/v1/conversations')
+        .send({ sessionId })
+        .expect(201);
+      expect(await limit()).toBeGreaterThan(soon.getTime());
+    });
+  });
+
+  it('trouve un mot arabe quelle que soit la forme de ses lettres', async () => {
+    await t.indexDocument('Autre fiche', `${RESIDENCE} Annexe.`, 0.41);
+    await t.indexDocument(
+      'Fiche exoneration',
+      'شروط الإعفاء من الرسوم المحلية كما هي منشورة في الجريدة الرسمية.',
+      0.4,
+    );
+    const { id, sessionId } = await newConversation();
+    const res = await ask(id, sessionId, { content: 'ما هو الإعفاء' });
+    expect(res.body.citations[0].documentTitle).toBe('Fiche exoneration');
+  });
+
+  it('garde la reserve du modele quand la discussion est rouverte', async () => {
+    await t.indexDocument('Fiche', RESIDENCE, 0.8);
+    const reply = t.llm.reply;
+    t.llm.reply = {
+      status: 'ANSWERED',
+      answer: 'Réponse.',
+      citedLabels: ['S1'],
+      uncertaintyNote: 'Le délai n’est pas précisé.',
+    };
+    const { id, sessionId } = await newConversation();
+    await ask(id, sessionId, { content: QUESTION }).expect(201);
+    t.llm.reply = reply;
+    const { body } = await request(t.http)
+      .get(`/api/v1/conversations/${id}`)
+      .set('x-session-id', sessionId)
+      .expect(200);
+    expect(body.messages[1].uncertaintyNote).toBe(
+      'Le délai n’est pas précisé.',
+    );
+  });
+
   describe('seuil de pertinence', () => {
     it('ecarte un passage premier dans les deux recherches mais trop eloigne', async () => {
       await t.indexDocument('Hors sujet', RESIDENCE, 0.2);
@@ -167,6 +269,60 @@ describe('Conversations (e2e)', () => {
       'USER',
       'ASSISTANT',
     ]);
+  });
+
+  it('repond a une salutation sans chercher de source ni appeler le modele', async () => {
+    await t.indexDocument('Fiche', RESIDENCE, 0.8);
+    const { id, sessionId } = await newConversation();
+    const res = await ask(id, sessionId, { content: 'salam' }).expect(201);
+    expect(res.body).toMatchObject({
+      status: 'CLARIFICATION',
+      detectedLang: 'darija_arabizi',
+      direction: 'ltr',
+      citations: [],
+    });
+    expect(res.body.answer).toMatch(/^Salam/);
+    expect(res.body.followUps.length).toBeGreaterThan(0);
+    expect(t.llm.calls).toHaveLength(0);
+
+    const forced = await ask(id, sessionId, {
+      content: 'salam',
+      preferredLang: 'fr',
+    }).expect(201);
+    expect(forced.body.answer).toMatch(/^Bonjour/);
+  });
+
+  it('prend pour titre la premiere vraie question, pas la salutation', async () => {
+    const { id, sessionId } = await newConversation();
+    const title = async () =>
+      (await t.prisma.conversation.findUniqueOrThrow({ where: { id } })).title;
+    await ask(id, sessionId, { content: 'salam' }).expect(201);
+    expect(await title()).toBe('Nouvelle démarche');
+    await ask(id, sessionId, { content: QUESTION }).expect(201);
+    expect(await title()).toBe(QUESTION);
+    await ask(id, sessionId, { content: 'Et pour un mineur ?' }).expect(201);
+    expect(await title()).toBe(QUESTION);
+  });
+
+  it('ne tombe pas en panne quand le modele sort du format demande', async () => {
+    await t.indexDocument('Fiche', RESIDENCE, 0.8);
+    const reply = t.llm.reply;
+    t.llm.reply = {
+      status: 'PARTIEL',
+      answer: { texte: 'x' },
+      citedLabels: 'S1',
+      followUps: [{ q: 1 }, 'Où aller ?'],
+      uncertaintyNote: ['x'],
+    };
+    const { id, sessionId } = await newConversation();
+    const res = await ask(id, sessionId, { content: QUESTION });
+    t.llm.reply = reply;
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({
+      status: 'INSUFFICIENT_SOURCES',
+      followUps: ['Où aller ?'],
+      citations: [],
+    });
   });
 
   describe('langue forcee', () => {

@@ -15,8 +15,10 @@ import { isUUID } from 'class-validator';
 import { PrismaService } from '../../prisma/prisma.service';
 import { inspectAndSanitizePii } from '../../common/security/pii-sanitizer.util';
 import {
-  requireSessionId,
+  activeSession,
+  requireSession,
   SESSION_HEADER,
+  sessionExpiry,
 } from '../../common/security/session-id.util';
 import { detectPromptInjection } from '../../common/security/prompt-injection.util';
 import { DarijaProcessorService } from '../language-processing/darija-processor.service';
@@ -29,6 +31,7 @@ import { RagPipelineService } from '../rag/rag-pipeline.service';
 import { CreateConversationDto, SendMessageDto } from './dto/chat.dto';
 
 const HISTORY_SIZE = 10;
+const UNTITLED = 'Nouvelle démarche';
 
 @ApiTags('Conversations')
 @Controller('conversations')
@@ -42,29 +45,28 @@ export class ConversationsController {
   @Post()
   @ApiOperation({ summary: 'Cree une nouvelle conversation (session anonyme)' })
   async createConversation(@Body() dto: CreateConversationDto) {
-    const expiresAt = new Date(Date.now() + 7 * 86_400_000);
-    let session = dto.sessionId
-      ? await this.prisma.anonymousSession.findUnique({
-          where: { id: dto.sessionId },
+    const expiresAt = sessionExpiry();
+    let sessionId = dto.sessionId;
+    const renewed = sessionId
+      ? await this.prisma.anonymousSession.updateMany({
+          where: activeSession(sessionId),
+          data: { expiresAt },
         })
       : null;
 
-    if (!session) {
-      session = await this.prisma.anonymousSession.create({
+    if (!sessionId || !renewed?.count) {
+      const session = await this.prisma.anonymousSession.create({
         data: {
           preferredLang: dto.preferredLang ?? 'auto',
           expiresAt,
         },
       });
+      sessionId = session.id;
     }
 
-    const conversation = await this.prisma.conversation.create({
-      data: {
-        sessionId: session.id,
-        title: 'Nouvelle démarche',
-      },
+    return this.prisma.conversation.create({
+      data: { sessionId, title: UNTITLED },
     });
-    return { ...conversation, sessionId: session.id };
   }
 
   @Get()
@@ -75,7 +77,7 @@ export class ConversationsController {
     if (!sessionId || !isUUID(sessionId)) return [];
 
     return this.prisma.conversation.findMany({
-      where: { sessionId },
+      where: { session: activeSession(sessionId) },
       orderBy: { updatedAt: 'desc' },
       select: {
         id: true,
@@ -96,7 +98,7 @@ export class ConversationsController {
     @Headers(SESSION_HEADER) sessionHeader?: string,
   ) {
     const conversation = await this.prisma.conversation.findFirst({
-      where: { id, sessionId: requireSessionId(sessionHeader) },
+      where: { id, session: requireSession(sessionHeader) },
       include: {
         messages: {
           orderBy: { createdAt: 'asc' },
@@ -123,7 +125,7 @@ export class ConversationsController {
     @Headers(SESSION_HEADER) sessionHeader?: string,
   ) {
     const { count } = await this.prisma.conversation.deleteMany({
-      where: { id, sessionId: requireSessionId(sessionHeader) },
+      where: { id, session: requireSession(sessionHeader) },
     });
     if (count === 0) throw new NotFoundException('Conversation introuvable.');
     return { deleted: true, id };
@@ -140,7 +142,7 @@ export class ConversationsController {
     const startedAt = performance.now();
 
     const conv = await this.prisma.conversation.findFirst({
-      where: { id, sessionId: requireSessionId(sessionHeader) },
+      where: { id, session: requireSession(sessionHeader) },
     });
     if (!conv) {
       throw new NotFoundException('Conversation introuvable.');
@@ -212,6 +214,7 @@ export class ConversationsController {
           detectedLang: answerLang,
           status: ragResult.status,
           followUps: ragResult.followUps,
+          uncertaintyNote: ragResult.uncertaintyNote,
           latencyMs,
           createdAt: new Date(Math.max(Date.now(), askedAt.getTime() + 1)),
           citations: {
@@ -229,13 +232,17 @@ export class ConversationsController {
       }),
       this.prisma.conversation.update({
         where: { id },
-        data:
-          historyRows.length === 0
+        data: {
+          updatedAt: new Date(),
+          session: { update: { expiresAt: sessionExpiry() } },
+          // Une salutation ne dit pas de quoi parle la discussion.
+          ...(conv.title === UNTITLED && !analysis.smallTalk
             ? {
                 title: analysis.originalQuery.slice(0, 72),
                 detectedLang: analysis.detectedLang,
               }
-            : { updatedAt: new Date() },
+            : {}),
+        },
       }),
     ]);
 

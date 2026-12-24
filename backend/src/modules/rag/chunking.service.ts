@@ -15,34 +15,34 @@ export class ChunkingService {
       .trim();
 
     if (!clean) return [];
-    const paragraphs = clean.split(/\n\n+/);
     const chunks: TextChunk[] = [];
+    const push = (content: string) =>
+      chunks.push({ index: chunks.length, content: content.trim() });
     let buffer = '';
 
-    for (const paragraph of paragraphs) {
-      if ((buffer + '\n\n' + paragraph).length <= maxChars) {
-        buffer = buffer ? `${buffer}\n\n${paragraph}` : paragraph;
+    for (const paragraph of clean.split(/\n\n+/)) {
+      const joined = buffer ? `${buffer}\n\n${paragraph}` : paragraph;
+      if (joined.length <= maxChars || paragraph.length > maxChars) {
+        buffer = joined;
       } else {
-        if (buffer) {
-          chunks.push({ index: chunks.length, content: buffer.trim() });
-          const tail = buffer.slice(Math.max(0, buffer.length - overlapChars));
-          buffer = `${tail}\n\n${paragraph}`.trim();
-        } else {
-          const step = Math.max(100, maxChars - overlapChars);
-          for (let start = 0; start < paragraph.length; start += step) {
-            chunks.push({
-              index: chunks.length,
-              content: paragraph.slice(start, start + maxChars).trim(),
-            });
-          }
-          buffer = '';
-        }
+        push(buffer);
+        const withTail = `${buffer.slice(-overlapChars)}\n\n${paragraph}`;
+        buffer = withTail.length <= maxChars ? withTail : paragraph;
+      }
+
+      // Paragraphe plus long qu'un passage : on coupe entre deux mots.
+      while (buffer.length > maxChars) {
+        const space = buffer.lastIndexOf(' ', maxChars);
+        const cut = space > maxChars / 2 ? space : maxChars;
+        push(buffer.slice(0, cut));
+        const overlap = buffer.indexOf(' ', cut - overlapChars);
+        buffer = buffer
+          .slice(overlap === -1 || overlap > cut ? cut : overlap)
+          .trim();
       }
     }
 
-    if (buffer.trim()) {
-      chunks.push({ index: chunks.length, content: buffer.trim() });
-    }
+    if (buffer.trim()) push(buffer);
     return chunks;
   }
 }

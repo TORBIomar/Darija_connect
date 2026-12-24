@@ -11,8 +11,21 @@ const PATTERNS: Array<{ type: string; regex: RegExp; placeholder: string }> = [
     placeholder: '[CIN_MASQUEE]',
   },
   {
+    // Lettres et chiffres separes, apres le mot CIN ou CNIE : « cin : ab 123456 ».
+    type: 'CIN',
+    regex: /\b(?:CIN|CNIE)\b[^\d\n]{0,12}?\b[A-Z]{1,2}[\s-]\d{5,7}\b/gi,
+    placeholder: '[CIN_MASQUEE]',
+  },
+  {
+    // Sans ce mot, majuscules seulement, hors montants, codes et boites postales.
+    type: 'CIN',
+    regex: /\b(?!(?:DH|BP|CP|BO|NO)\b)[A-Z]{1,2}[\s-]\d{5,7}\b/g,
+    placeholder: '[CIN_MASQUEE]',
+  },
+  {
+    // 06…, +212 6…, 00212 6… et +212 (0)6…, avec ou sans separateurs.
     type: 'PHONE',
-    regex: /(?:\+212|0)[5-7][\s.-]?\d{2}[\s.-]?\d{2}[\s.-]?\d{2}[\s.-]?\d{2}/g,
+    regex: /(?:(?:\+|00)212[\s.-]?(?:\(0\)[\s.-]?|0)?|0)[5-7](?:[\s.-]?\d{2}){4}/g,
     placeholder: '[TELEPHONE_MASQUE]',
   },
   {
@@ -34,7 +47,7 @@ export function inspectAndSanitizePii(input: string): PiiCheckResult {
   for (const rule of PATTERNS) {
     rule.regex.lastIndex = 0;
     if (rule.regex.test(sanitizedText)) {
-      detectedTypes.push(rule.type);
+      if (!detectedTypes.includes(rule.type)) detectedTypes.push(rule.type);
       rule.regex.lastIndex = 0;
       sanitizedText = sanitizedText.replace(rule.regex, rule.placeholder);
     }

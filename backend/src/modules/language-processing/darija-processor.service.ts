@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { detectSmallTalk, type SmallTalk } from './small-talk';
 
 export type SupportedLanguage =
   | 'darija_ar'
@@ -15,6 +16,8 @@ export interface LanguageAnalysis {
   searchQueries: string[];
   expandedTerms: string[];
   isOutOfScopeCandidate: boolean;
+  /** Salutation ou remerciement seul : rien a chercher dans les sources. */
+  smallTalk: SmallTalk | null;
 }
 
 const DARIJA_AR_MARKERS = [
@@ -217,6 +220,9 @@ export class DarijaProcessorService {
       detectedLang = 'fr';
     }
 
+    const smallTalk = detectSmallTalk(originalQuery);
+    if (smallTalk) detectedLang = smallTalk.lang;
+
     const normalizedArabic = this.normalizeArabic(originalQuery);
     const transliterated =
       detectedLang === 'darija_arabizi' || detectedLang === 'mixed'
@@ -248,6 +254,7 @@ export class DarijaProcessorService {
       searchQueries,
       expandedTerms,
       isOutOfScopeCandidate,
+      smallTalk: smallTalk?.kind ?? null,
     };
   }
 

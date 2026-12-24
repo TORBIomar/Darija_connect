@@ -50,6 +50,8 @@ export const EXPLAIN_LANGUAGES = [
   'ar',
   'fr',
 ] as const;
+export const MIN_EXPLAIN_LENGTH = 20;
+
 export type ExplainLanguage = (typeof EXPLAIN_LANGUAGES)[number];
 
 export class ExplainFileDto {
@@ -68,7 +70,7 @@ export class ExplainFileDto {
 export class ExplainTextDto extends ExplainFileDto {
   @ApiProperty({ description: 'Texte du document administratif public a expliquer' })
   @IsString()
-  @MinLength(20)
+  @MinLength(MIN_EXPLAIN_LENGTH)
   @MaxLength(30000)
   content!: string;
 }
