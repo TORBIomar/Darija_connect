@@ -7,7 +7,7 @@ Assistant d’orientation sur les démarches administratives marocaines, en dari
 ## Fonctionnalités
 
 - Questions-réponses avec les sources officielles affichées à côté de la réponse
-- Préparation d’un dossier : pièces à cocher, conditions, étapes et liens officiels
+- Préparation de plusieurs dossiers, gardés dans le navigateur : pièces à cocher, conditions, étapes et liens officiels
 - Explication d’un document administratif (texte collé, PDF, HTML, TXT)
 - Historique des discussions par navigateur, sans compte, et avis sur les réponses
 - Gestion des sources et des documents (API protégée par clé)
@@ -26,7 +26,7 @@ L’assistant vocal n’est pas encore implémenté : les routes `/voice` renvoi
 
 ## Installation
 
-Prérequis : Node.js 20.9 ou plus (version LTS), npm, Docker et un fournisseur LLM + embeddings.
+Prérequis : Node.js 20.19 ou plus (24.9 ou plus pour les tests du backend), npm, Docker et un fournisseur LLM + embeddings.
 
 ```bash
 git clone https://github.com/The-Mezz/Darija_connect.git
@@ -95,7 +95,7 @@ Changer la dimension des embeddings demande aussi de modifier le schéma Prisma 
 
 ## Tests
 
-Depuis `backend/` :
+Depuis `backend/`, avec Node.js 24.9 ou plus (Jest ne charge pas NestJS 12 avec une version antérieure) :
 
 ```bash
 npm test
@@ -114,6 +114,7 @@ Les tests remplacent le modèle de langage et les embeddings : ils ne mesurent p
 
 ## Limites connues
 
-- L’accès à une discussion repose sur un identifiant de session gardé dans le navigateur, sans compte. Il n’expire pas encore côté serveur : ne pas déployer publiquement en l’état.
+- L’accès à une discussion repose sur un identifiant de session gardé dans le navigateur, sans compte. Il expire après 7 jours sans question. Les discussions expirées deviennent inaccessibles, mais restent en base : aucune purge n’est prévue.
+- Un PDF scanné (images sans texte) est refusé : il n’y a pas de reconnaissance de caractères.
 - Le seuil de pertinence dépend du modèle d’embeddings : vérifiez-le si vous en changez.
 - La détection des données personnelles repose sur des expressions régulières et peut en manquer.
