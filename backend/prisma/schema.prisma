@@ -1,0 +1,140 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [vector, pg_trgm]
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+enum MessageStatus {
+  ANSWERED
+  CLARIFICATION
+  INSUFFICIENT_SOURCES
+  OUT_OF_SCOPE
+  PII_WARNING
+}
+
+enum DocumentStatus {
+  PENDING
+  INDEXED
+  STALE
+  FAILED
+}
+
+model AnonymousSession {
+  id            String         @id @default(uuid()) @db.Uuid
+  preferredLang String         @default("auto")
+  createdAt     DateTime       @default(now())
+  expiresAt     DateTime
+  conversations Conversation[]
+}
+
+model Conversation {
+  id           String           @id @default(uuid()) @db.Uuid
+  sessionId    String           @db.Uuid
+  session      AnonymousSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  title        String           @default("Nouvelle démarche")
+  detectedLang String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  messages     Message[]
+
+  @@index([sessionId, updatedAt])
+}
+
+model Message {
+  id             String            @id @default(uuid()) @db.Uuid
+  conversationId String            @db.Uuid
+  conversation   Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           MessageRole
+  content        String
+  detectedLang   String?
+  status         MessageStatus?
+  followUps      String[]          @default([])
+  latencyMs      Int?
+  createdAt      DateTime          @default(now())
+  citations      MessageCitation[]
+  feedback       Feedback?
+
+  @@index([conversationId, createdAt])
+}
+
+model OfficialSource {
+  id             String     @id @default(uuid()) @db.Uuid
+  name           String
+  organization   String
+  officialUrl    String     @unique
+  domain         String
+  verified       Boolean    @default(false)
+  collectedAt    DateTime   @default(now())
+  lastReviewedAt DateTime?
+  documents      Document[]
+}
+
+model Document {
+  id              String          @id @default(uuid()) @db.Uuid
+  sourceId        String          @db.Uuid
+  source          OfficialSource  @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  title           String
+  language        String          @default("fr")
+  mimeType        String
+  contentHash     String          @unique
+  rawContent      String?
+  status          DocumentStatus  @default(PENDING)
+  sourceUpdatedAt DateTime?
+  collectedAt     DateTime        @default(now())
+  indexedAt       DateTime?
+  chunks          DocumentChunk[]
+
+  @@index([sourceId, status])
+}
+
+model DocumentChunk {
+  id           String                    @id @default(uuid()) @db.Uuid
+  documentId   String                    @db.Uuid
+  document     Document                  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  chunkIndex   Int
+  content      String
+  metadata     Json
+  embedding    Unsupported("vector(1536)")?
+  searchVector Unsupported("tsvector")?
+  createdAt    DateTime                  @default(now())
+  citations    MessageCitation[]
+
+  @@unique([documentId, chunkIndex])
+}
+
+model MessageCitation {
+  id              String         @id @default(uuid()) @db.Uuid
+  messageId       String         @db.Uuid
+  message         Message        @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  chunkId         String?        @db.Uuid
+  chunk           DocumentChunk? @relation(fields: [chunkId], references: [id], onDelete: SetNull)
+  label           String
+  documentTitle   String
+  organization    String
+  officialUrl     String
+  similarityScore Float
+  excerpt         String
+
+  @@index([messageId])
+}
+
+model Feedback {
+  id        String   @id @default(uuid()) @db.Uuid
+  messageId String   @unique @db.Uuid
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  rating    Int
+  helpful   Boolean
+  comment   String?
+  createdAt DateTime @default(now())
+}
