@@ -1,3 +1,4 @@
+import { ServiceUnavailableException } from '@nestjs/common';
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 import { startApp, type TestApp } from './support/app';
@@ -144,6 +145,28 @@ describe('Conversations (e2e)', () => {
     expect(history).toEqual(
       [9, 10, 11, 12, 13, 14].map((n) => `message ${n}`),
     );
+  });
+
+  it("n'enregistre la question qu'une fois quand un nouvel essai suit une panne", async () => {
+    await t.indexDocument('Fiche', RESIDENCE, 0.8);
+    const { id, sessionId } = await newConversation();
+    const generate = jest
+      .spyOn(t.llm, 'generate')
+      .mockRejectedValueOnce(new ServiceUnavailableException('panne'));
+    await ask(id, sessionId, { content: QUESTION }).expect(503);
+    expect(await t.prisma.message.count()).toBe(0);
+    generate.mockRestore();
+
+    await ask(id, sessionId, { content: QUESTION }).expect(201);
+    const { body } = await request(t.http)
+      .get(`/api/v1/conversations/${id}`)
+      .set('x-session-id', sessionId)
+      .expect(200);
+    expect(body.title).toBe(QUESTION);
+    expect(body.messages.map((m: { role: string }) => m.role)).toEqual([
+      'USER',
+      'ASSISTANT',
+    ]);
   });
 
   describe('langue forcee', () => {

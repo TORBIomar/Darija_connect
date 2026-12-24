@@ -33,8 +33,10 @@ export async function startDatabase() {
   const server = new PGLiteSocketServer({ db, port, host: '127.0.0.1' });
   await server.start();
 
+  // PGlite partage une seule session entre ses clients : pgbouncer=true evite
+  // les collisions de requetes preparees nommees entre deux PrismaClient.
   return {
-    url: `postgresql://postgres:postgres@127.0.0.1:${port}/postgres?schema=public&sslmode=disable&connection_limit=1`,
+    url: `postgresql://postgres:postgres@127.0.0.1:${port}/postgres?schema=public&sslmode=disable&connection_limit=1&pgbouncer=true`,
     async stop() {
       await server.stop();
       await db.close();

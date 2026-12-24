@@ -181,25 +181,7 @@ export class ConversationsController {
     });
     historyRows.reverse();
 
-    await this.prisma.message.create({
-      data: {
-        conversationId: id,
-        role: 'USER',
-        content: analysis.originalQuery,
-        detectedLang: analysis.detectedLang,
-      },
-    });
-
-    if (historyRows.length === 0) {
-      await this.prisma.conversation.update({
-        where: { id },
-        data: {
-          title: analysis.originalQuery.slice(0, 72),
-          detectedLang: analysis.detectedLang,
-        },
-      });
-    }
-
+    const askedAt = new Date();
     const ragResult = await this.rag.execute(
       analysis,
       historyRows.map((m) => ({
@@ -210,28 +192,52 @@ export class ConversationsController {
     );
 
     const latencyMs = Math.round(performance.now() - startedAt);
-    const assistantMsg = await this.prisma.message.create({
-      data: {
-        conversationId: id,
-        role: 'ASSISTANT',
-        content: ragResult.answer,
-        detectedLang: answerLang,
-        status: ragResult.status,
-        followUps: ragResult.followUps,
-        latencyMs,
-        citations: {
-          create: ragResult.citations.map((c) => ({
-            chunkId: c.chunkId,
-            label: c.label,
-            documentTitle: c.documentTitle,
-            organization: c.organization,
-            officialUrl: c.officialUrl,
-            similarityScore: c.similarityScore,
-            excerpt: c.excerpt,
-          })),
+    // Question et reponse sont enregistrees ensemble, une fois la reponse obtenue :
+    // un nouvel essai apres une panne ne cree donc pas de doublon.
+    const [, assistantMsg] = await this.prisma.$transaction([
+      this.prisma.message.create({
+        data: {
+          conversationId: id,
+          role: 'USER',
+          content: analysis.originalQuery,
+          detectedLang: analysis.detectedLang,
+          createdAt: askedAt,
         },
-      },
-    });
+      }),
+      this.prisma.message.create({
+        data: {
+          conversationId: id,
+          role: 'ASSISTANT',
+          content: ragResult.answer,
+          detectedLang: answerLang,
+          status: ragResult.status,
+          followUps: ragResult.followUps,
+          latencyMs,
+          createdAt: new Date(Math.max(Date.now(), askedAt.getTime() + 1)),
+          citations: {
+            create: ragResult.citations.map((c) => ({
+              chunkId: c.chunkId,
+              label: c.label,
+              documentTitle: c.documentTitle,
+              organization: c.organization,
+              officialUrl: c.officialUrl,
+              similarityScore: c.similarityScore,
+              excerpt: c.excerpt,
+            })),
+          },
+        },
+      }),
+      this.prisma.conversation.update({
+        where: { id },
+        data:
+          historyRows.length === 0
+            ? {
+                title: analysis.originalQuery.slice(0, 72),
+                detectedLang: analysis.detectedLang,
+              }
+            : { updatedAt: new Date() },
+      }),
+    ]);
 
     return {
       messageId: assistantMsg.id,
