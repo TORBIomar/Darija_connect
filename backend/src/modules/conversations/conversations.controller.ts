@@ -21,12 +21,18 @@ import {
   sessionExpiry,
 } from '../../common/security/session-id.util';
 import { detectPromptInjection } from '../../common/security/prompt-injection.util';
-import { DarijaProcessorService } from '../language-processing/darija-processor.service';
+import {
+  DarijaProcessorService,
+  type SupportedLanguage,
+} from '../language-processing/darija-processor.service';
 import {
   resolveLanguage,
   textDirection,
-  usesArabicScript,
 } from '../language-processing/response-language';
+import {
+  replyLanguage,
+  SYSTEM_MESSAGES,
+} from '../language-processing/system-messages';
 import { RagPipelineService } from '../rag/rag-pipeline.service';
 import { CreateConversationDto, SendMessageDto } from './dto/chat.dto';
 
@@ -156,13 +162,8 @@ export class ConversationsController {
 
     const pii = inspectAndSanitizePii(dto.content);
     if (pii.hasSensitiveData) {
-      const types = pii.detectedTypes.join(', ');
-      return this.refusal(
-        'PII_WARNING',
-        answerLang,
-        `Votre message contient des données personnelles (${types}). Il n'a été ni enregistré, ni envoyé au modèle d'IA. Reformulez-le sans ces informations.`,
-        `الرسالة ديالك فيها معلومات شخصية (${types}). ما تسجلاتش وما تصيفطاتش للذكاء الاصطناعي. عاود كتبها بلا هاد المعلومات.`,
-        startedAt,
+      return this.refusal('PII_WARNING', answerLang, startedAt, (m) =>
+        m.personalData(pii.detectedTypes.join(', ')),
       );
     }
 
@@ -170,9 +171,8 @@ export class ConversationsController {
       return this.refusal(
         'OUT_OF_SCOPE',
         answerLang,
-        'Ce message contient des instructions destinées au système. DarijaConnect répond uniquement aux questions sur les démarches administratives.',
-        'هاد الرسالة فيها تعليمات موجهة للنظام. DarijaConnect كيجاوب غير على الأسئلة ديال المساطر الإدارية.',
         startedAt,
+        (m) => m.injection,
       );
     }
 
@@ -262,17 +262,17 @@ export class ConversationsController {
   /** Reponse immediate, sans enregistrement ni appel au modele. */
   private refusal(
     status: 'PII_WARNING' | 'OUT_OF_SCOPE',
-    lang: string,
-    french: string,
-    arabic: string,
+    answerLang: SupportedLanguage,
     startedAt: number,
+    message: (messages: (typeof SYSTEM_MESSAGES)['fr']) => string,
   ) {
-    const inArabic = usesArabicScript(lang);
+    const lang = replyLanguage(answerLang);
+    const answer = message(SYSTEM_MESSAGES[lang]);
     return {
       status,
-      answer: inArabic ? arabic : french,
-      detectedLang: inArabic ? lang : 'fr',
-      direction: inArabic ? 'rtl' : 'ltr',
+      answer,
+      detectedLang: lang,
+      direction: textDirection(lang, answer),
       followUps: [],
       citations: [],
       latencyMs: Math.round(performance.now() - startedAt),

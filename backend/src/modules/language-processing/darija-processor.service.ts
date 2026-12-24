@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { detectLanguage } from './language-detection';
 import { detectSmallTalk, type SmallTalk } from './small-talk';
 
 export type SupportedLanguage =
@@ -16,63 +17,9 @@ export interface LanguageAnalysis {
   searchQueries: string[];
   expandedTerms: string[];
   isOutOfScopeCandidate: boolean;
-  /** Salutation ou remerciement seul : rien a chercher dans les sources. */
+  /** Politesse ou demande d'aide seule : rien a chercher dans les sources. */
   smallTalk: SmallTalk | null;
 }
-
-const DARIJA_AR_MARKERS = [
-  "\u0628\u063A\u064A\u062A",
-  "\u0643\u064A\u0641\u0627\u0634",
-  "\u0634\u062D\u0627\u0644",
-  "\u0641\u064A\u0646",
-  "\u0648\u0627\u0634",
-  "\u062E\u0627\u0635\u0646\u064A",
-  "\u062E\u0627\u0633\u0646\u064A",
-  "\u0627\u0644\u0648\u0631\u064A\u0642\u0627\u062A",
-  "\u0627\u0644\u0648\u0631\u0627\u0642",
-  "\u062F\u064A\u0627\u0644",
-  "\u0639\u0627\u0641\u0627\u0643",
-  "\u062F\u0627\u0628\u0627",
-  "\u0634\u0646\u0648",
-  "\u0634\u0643\u0648\u0646",
-  "\u0645\u0646\u064A\u0646",
-  "\u0646\u062E\u0631\u062C",
-  "\u0646\u0635\u0627\u0648\u0628",
-  "\u0646\u062F\u064A\u0631",
-  "\u0644\u064A\u0627",
-  "\u062F\u064A\u0627\u0644\u064A",
-  "\u0641\u0627\u0634",
-];
-
-const ARABIZI_MARKERS = [
-  'bghit',
-  'kifach',
-  'kifash',
-  'ch7al',
-  'sh7al',
-  'chhal',
-  'fin',
-  'wach',
-  'wash',
-  'khassni',
-  'khasni',
-  'lwra9',
-  'wra9',
-  'dyal',
-  '3afak',
-  'chnou',
-  'chno',
-  'machi',
-  'nkhrj',
-  'nsawb',
-  'chahadat',
-  '3a9d',
-  'bita9a',
-  'l7ala',
-  'lmadaniya',
-  'sokna',
-  'zdiyad',
-];
 
 const DOMAIN_EXPANSION_DICT: Array<{ triggers: string[]; expansions: string[] }> = [
   {
@@ -81,9 +28,14 @@ const DOMAIN_EXPANSION_DICT: Array<{ triggers: string[]; expansions: string[] }>
       "\u0639\u0642\u062F \u0627\u0644\u0627\u0632\u062F\u064A\u0627\u062F",
       "\u0639\u0642\u062F \u0632\u062F\u064A\u0627\u062F",
       '3a9d zdiyad',
+      '3a9d zyada',
+      'izdiyad',
+      'رسم الولادة',
+      'عقد الولادة',
       'akd izdiyad',
       'acte de naissance',
       'acte naissance',
+      'extrait de naissance',
       "\u0646\u0633\u062E\u0629 \u0643\u0627\u0645\u0644\u0629",
       'copie integrale',
       "copie int\u00E9grale",
@@ -104,9 +56,13 @@ const DOMAIN_EXPANSION_DICT: Array<{ triggers: string[]; expansions: string[] }>
       'chahadat sokna',
       'shahadat sokna',
       'sokna',
+      'soukna',
+      'شهادة السكن',
       'certificat de residence',
       "certificat de r\u00E9sidence",
       'certificat residence',
+      'attestation de résidence',
+      'attestation de residence',
     ],
     expansions: [
       "certificat de r\u00E9sidence",
@@ -136,9 +92,14 @@ const DOMAIN_EXPANSION_DICT: Array<{ triggers: string[]; expansions: string[] }>
     triggers: [
       "\u062A\u0635\u062D\u064A\u062D \u0627\u0644\u0625\u0645\u0636\u0627\u0621",
       "\u062A\u0635\u062D\u064A\u062D \u0627\u0644\u0627\u0645\u0636\u0627\u0621",
-      'egalisation',
-      "l\u00E9galisation",
-      'legalisation',
+      'egaliz',
+      'légalis',
+      'نليغاليز',
+      'نصحح الإمضاء',
+      'المصادقة على التوقيع',
+      'المصادقة على الإمضاء',
+      'imda',
+      'legalis',
       "\u0644\u064A\u063A\u0627\u0644\u064A\u0632\u0627\u0633\u064A\u0648\u0646",
       'tashih imda',
       'signature',
@@ -166,7 +127,7 @@ const DOMAIN_EXPANSION_DICT: Array<{ triggers: string[]; expansions: string[] }>
     ],
   },
   {
-    triggers: ["\u0628\u0627\u0633\u0628\u0648\u0631", 'passeport', "\u062C\u0648\u0627\u0632 \u0627\u0644\u0633\u0641\u0631", 'paspor'],
+    triggers: ["\u0628\u0627\u0633\u0628\u0648\u0631", 'passeport', 'passport', 'pasport', 'الباسبور', "\u062C\u0648\u0627\u0632 \u0627\u0644\u0633\u0641\u0631", 'paspor'],
     expansions: [
       "passeport biom\u00E9trique",
       "\u062C\u0648\u0627\u0632 \u0627\u0644\u0633\u0641\u0631 \u0627\u0644\u0628\u064A\u0648\u0645\u062A\u0631\u064A",
@@ -181,13 +142,43 @@ const DOMAIN_EXPANSION_DICT: Array<{ triggers: string[]; expansions: string[] }>
       'chikaya',
     ],
   },
+  {
+    triggers: ['permis', 'البيرمي', 'رخصة السياقة'],
+    expansions: ['permis de conduire', 'رخصة السياقة'],
+  },
+  {
+    triggers: ['mariage', 'marier', 'tzewej', 'zwaj', 'الزواج', 'نتزوج'],
+    expansions: ['mariage', 'الزواج'],
+  },
+  {
+    triggers: ['casier judiciaire', 'anthropométrique', 'anthropometrique', 'السجل العدلي'],
+    expansions: ['casier judiciaire', 'fiche anthropométrique', 'السجل العدلي'],
+  },
+  {
+    triggers: ['carte grise', 'البطاقة الرمادية', 'لاكارط كريز'],
+    expansions: ['carte grise', 'البطاقة الرمادية'],
+  },
+  {
+    triggers: ['cnss', 'الضمان الاجتماعي'],
+    expansions: ['CNSS', 'sécurité sociale', 'الضمان الاجتماعي'],
+  },
+  {
+    triggers: ['auto-entrepr', 'auto entrepr', 'المقاول الذاتي'],
+    expansions: ['auto-entrepreneur', 'المقاول الذاتي'],
+  },
 ];
 
 const OUT_OF_SCOPE_LATIN_REGEX =
-  /\b(m\u00E9t\u00E9o|meteo|recette|couscous|football|match|barca|raja|wydad|crypto|bitcoin|devoir|python|java\s+code|horoscope)\b/i;
+  /\b(météo|meteo|recettes?\s+(?:de\s+cuisine|du|des)|couscous|tajine|football|match|barca|raja|wydad|crypto|bitcoin|devoirs?\s+(?:de|d['’])|python|java\s+code|horoscope)\b/i;
+
+/** « autorisation pour un match » reste une demarche. */
+const ADMINISTRATIVE_REGEX =
+  /autorisation|association|d[ée]clar|licence|permis|demande|inscription|attestation|certificat|administration|commune|taxe|imp[ôo]t|wra9|wraq|الوراق|وثائق|رخصة|شهادة|جمعية/i;
 
 const OUT_OF_SCOPE_AR_REGEX =
   /(?:^|[\s.,!?\u061F])(\u0637\u0642\u0633|\u0648\u0635\u0641\u0629|\u0645\u0628\u0627\u0631\u0627\u0629|\u0627\u0644\u0637\u0642\u0633)(?=$|[\s.,!?\u061F])/;
+
+const FOLLOW_UP_MAX_WORDS = 8;
 
 @Injectable()
 export class DarijaProcessorService {
@@ -195,33 +186,8 @@ export class DarijaProcessorService {
     const originalQuery = rawInput.trim().replace(/[\u200B-\u200D\uFEFF]/g, '');
     const lower = originalQuery.toLowerCase();
 
-    const arabicCount = (originalQuery.match(/[\u0600-\u06FF]/g) ?? []).length;
-    const latinWords = lower.match(/[a-z0-9]+/g) ?? [];
-    const latinAlphaWords = latinWords.filter((w) => /[a-z]/.test(w));
-
-    const hasDarijaArMarker = DARIJA_AR_MARKERS.some((m) =>
-      originalQuery.includes(m),
-    );
-    const hasArabiziMarker = ARABIZI_MARKERS.some((m) =>
-      new RegExp(`(^|[^a-z0-9])${m}([^a-z0-9]|$)`).test(lower),
-    );
-    const hasInlineArabiziDigits = latinAlphaWords.some((w) =>
-      /[a-z][235789]|[235789][a-z]/.test(w),
-    );
-
-    let detectedLang: SupportedLanguage = 'fr';
-    if (arabicCount > 0 && latinAlphaWords.length >= 2) {
-      detectedLang = 'mixed';
-    } else if (arabicCount > 0) {
-      detectedLang = hasDarijaArMarker ? 'darija_ar' : 'ar';
-    } else if (hasArabiziMarker || hasInlineArabiziDigits) {
-      detectedLang = 'darija_arabizi';
-    } else {
-      detectedLang = 'fr';
-    }
-
     const smallTalk = detectSmallTalk(originalQuery);
-    if (smallTalk) detectedLang = smallTalk.lang;
+    const detectedLang = smallTalk?.lang ?? detectLanguage(originalQuery);
 
     const normalizedArabic = this.normalizeArabic(originalQuery);
     const transliterated =
@@ -243,6 +209,7 @@ export class DarijaProcessorService {
     const isOutOfScopeCandidate =
       (OUT_OF_SCOPE_LATIN_REGEX.test(lower) ||
         OUT_OF_SCOPE_AR_REGEX.test(normalizedArabic)) &&
+      !ADMINISTRATIVE_REGEX.test(originalQuery) &&
       expandedTerms.length === 0;
 
     return {
@@ -255,6 +222,32 @@ export class DarijaProcessorService {
       expandedTerms,
       isOutOfScopeCandidate,
       smallTalk: smallTalk?.kind ?? null,
+    };
+  }
+
+  /**
+   * « Combien ça coûte ? » ne dit pas de quoi on parle : la recherche reprend
+   * alors la derniere demarche nommee dans la discussion.
+   */
+  withContext(
+    analysis: LanguageAnalysis,
+    earlierQuestions: string[],
+  ): LanguageAnalysis {
+    const words = analysis.originalQuery.split(/\s+/).length;
+    if (analysis.expandedTerms.length > 0 || words > FOLLOW_UP_MAX_WORDS) {
+      return analysis;
+    }
+    const topic = earlierQuestions
+      .map((question) => this.analyze(question))
+      .findLast((earlier) => earlier.expandedTerms.length > 0);
+    if (!topic) return analysis;
+
+    return {
+      ...analysis,
+      expandedTerms: topic.expandedTerms,
+      searchQueries: [
+        ...new Set([...topic.searchQueries, ...analysis.searchQueries]),
+      ],
     };
   }
 
