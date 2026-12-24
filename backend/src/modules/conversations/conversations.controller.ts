@@ -8,16 +8,36 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
-  Query,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import { isUUID } from 'class-validator';
 import { PrismaService } from '../../prisma/prisma.service';
 import { inspectAndSanitizePii } from '../../common/security/pii-sanitizer.util';
+import {
+  activeSession,
+  requireSession,
+  SESSION_HEADER,
+  sessionExpiry,
+} from '../../common/security/session-id.util';
 import { detectPromptInjection } from '../../common/security/prompt-injection.util';
-import { DarijaProcessorService } from '../language-processing/darija-processor.service';
+import {
+  DarijaProcessorService,
+  type SupportedLanguage,
+} from '../language-processing/darija-processor.service';
+import {
+  resolveLanguage,
+  textDirection,
+} from '../language-processing/response-language';
+import {
+  replyLanguage,
+  SYSTEM_MESSAGES,
+} from '../language-processing/system-messages';
 import { RagPipelineService } from '../rag/rag-pipeline.service';
 import { CreateConversationDto, SendMessageDto } from './dto/chat.dto';
+
+const HISTORY_SIZE = 10;
+const UNTITLED = 'Nouvelle démarche';
 
 @ApiTags('Conversations')
 @Controller('conversations')
@@ -31,45 +51,39 @@ export class ConversationsController {
   @Post()
   @ApiOperation({ summary: 'Cree une nouvelle conversation (session anonyme)' })
   async createConversation(@Body() dto: CreateConversationDto) {
-    const expiresAt = new Date(Date.now() + 7 * 86_400_000);
-    let session = dto.sessionId
-      ? await this.prisma.anonymousSession.findUnique({
-          where: { id: dto.sessionId },
+    const expiresAt = sessionExpiry();
+    let sessionId = dto.sessionId;
+    const renewed = sessionId
+      ? await this.prisma.anonymousSession.updateMany({
+          where: activeSession(sessionId),
+          data: { expiresAt },
         })
       : null;
 
-    if (!session) {
-      session = await this.prisma.anonymousSession.create({
+    if (!sessionId || !renewed?.count) {
+      const session = await this.prisma.anonymousSession.create({
         data: {
           preferredLang: dto.preferredLang ?? 'auto',
           expiresAt,
         },
       });
+      sessionId = session.id;
     }
 
-    const conversation = await this.prisma.conversation.create({
-      data: {
-        sessionId: session.id,
-        title: 'Nouvelle demarche',
-      },
+    return this.prisma.conversation.create({
+      data: { sessionId, title: UNTITLED },
     });
-    return { ...conversation, sessionId: session.id };
   }
 
   @Get()
   @ApiOperation({ summary: "Liste les conversations d'une session anonyme" })
   async listBySession(
-    @Query('sessionId') querySessionId?: string,
-    @Headers('x-session-id') headerSessionId?: string,
+    @Headers(SESSION_HEADER) sessionId?: string,
   ) {
-    const sessionId = headerSessionId ?? querySessionId;
-    if (!sessionId) return [];
-    const uuidRegex =
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!uuidRegex.test(sessionId)) return [];
+    if (!sessionId || !isUUID(sessionId)) return [];
 
     return this.prisma.conversation.findMany({
-      where: { sessionId },
+      where: { session: activeSession(sessionId) },
       orderBy: { updatedAt: 'desc' },
       select: {
         id: true,
@@ -85,9 +99,12 @@ export class ConversationsController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Recupere une conversation avec ses messages et citations' })
-  async getConversation(@Param('id', ParseUUIDPipe) id: string) {
-    const conversation = await this.prisma.conversation.findUnique({
-      where: { id },
+  async getConversation(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers(SESSION_HEADER) sessionHeader?: string,
+  ) {
+    const conversation = await this.prisma.conversation.findFirst({
+      where: { id, session: requireSession(sessionHeader) },
       include: {
         messages: {
           orderBy: { createdAt: 'asc' },
@@ -98,13 +115,25 @@ export class ConversationsController {
     if (!conversation) {
       throw new NotFoundException('Conversation introuvable.');
     }
-    return conversation;
+    return {
+      ...conversation,
+      messages: conversation.messages.map((m) => ({
+        ...m,
+        direction: textDirection(m.detectedLang, m.content),
+      })),
+    };
   }
 
   @Delete(':id')
   @ApiOperation({ summary: 'Supprime une conversation anonyme' })
-  async deleteConversation(@Param('id', ParseUUIDPipe) id: string) {
-    await this.prisma.conversation.delete({ where: { id } });
+  async deleteConversation(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers(SESSION_HEADER) sessionHeader?: string,
+  ) {
+    const { count } = await this.prisma.conversation.deleteMany({
+      where: { id, session: requireSession(sessionHeader) },
+    });
+    if (count === 0) throw new NotFoundException('Conversation introuvable.');
     return { deleted: true, id };
   }
 
@@ -114,66 +143,47 @@ export class ConversationsController {
   async sendMessage(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: SendMessageDto,
+    @Headers(SESSION_HEADER) sessionHeader?: string,
   ) {
     const startedAt = performance.now();
 
-    const conv = await this.prisma.conversation.findUnique({ where: { id } });
+    const conv = await this.prisma.conversation.findFirst({
+      where: { id, session: requireSession(sessionHeader) },
+    });
     if (!conv) {
       throw new NotFoundException('Conversation introuvable.');
     }
 
+    const analysis = this.darija.analyze(dto.content);
+    const answerLang = resolveLanguage(
+      analysis.detectedLang,
+      dto.preferredLang,
+    );
+
     const pii = inspectAndSanitizePii(dto.content);
     if (pii.hasSensitiveData) {
-      return {
-        status: 'PII_WARNING',
-        answer: `Attention : pour votre securite, ne saisissez jamais de donnees personnelles sensibles (${pii.detectedTypes.join(', ')}). Votre message n'a pas ete enregistre ni envoye au modele d'IA. Reformulez sans identifiant personnel.`,
-        detectedLang: 'fr',
-        direction: 'ltr',
-        followUps: [],
-        citations: [],
-        latencyMs: Math.round(performance.now() - startedAt),
-      };
+      return this.refusal('PII_WARNING', answerLang, startedAt, (m) =>
+        m.personalData(pii.detectedTypes.join(', ')),
+      );
     }
 
     if (detectPromptInjection(dto.content)) {
-      return {
-        status: 'OUT_OF_SCOPE',
-        answer:
-          "Votre message contient des instructions systeme non autorisees. DarijaConnect repond uniquement aux questions d'orientation administrative.",
-        detectedLang: 'fr',
-        direction: 'ltr',
-        followUps: [],
-        citations: [],
-        latencyMs: Math.round(performance.now() - startedAt),
-      };
+      return this.refusal(
+        'OUT_OF_SCOPE',
+        answerLang,
+        startedAt,
+        (m) => m.injection,
+      );
     }
 
-    const analysis = this.darija.analyze(dto.content);
     const historyRows = await this.prisma.message.findMany({
       where: { conversationId: id },
-      orderBy: { createdAt: 'asc' },
-      take: 10,
+      orderBy: { createdAt: 'desc' },
+      take: HISTORY_SIZE,
     });
+    historyRows.reverse();
 
-    await this.prisma.message.create({
-      data: {
-        conversationId: id,
-        role: 'USER',
-        content: analysis.originalQuery,
-        detectedLang: analysis.detectedLang,
-      },
-    });
-
-    if (historyRows.length === 0) {
-      await this.prisma.conversation.update({
-        where: { id },
-        data: {
-          title: analysis.originalQuery.slice(0, 72),
-          detectedLang: analysis.detectedLang,
-        },
-      });
-    }
-
+    const askedAt = new Date();
     const ragResult = await this.rag.execute(
       analysis,
       historyRows.map((m) => ({
@@ -184,39 +194,88 @@ export class ConversationsController {
     );
 
     const latencyMs = Math.round(performance.now() - startedAt);
-    const assistantMsg = await this.prisma.message.create({
-      data: {
-        conversationId: id,
-        role: 'ASSISTANT',
-        content: ragResult.answer,
-        detectedLang: analysis.detectedLang,
-        status: ragResult.status,
-        followUps: ragResult.followUps,
-        latencyMs,
-        citations: {
-          create: ragResult.citations.map((c) => ({
-            chunkId: c.chunkId,
-            label: c.label,
-            documentTitle: c.documentTitle,
-            organization: c.organization,
-            officialUrl: c.officialUrl,
-            similarityScore: c.similarityScore,
-            excerpt: c.excerpt,
-          })),
+    // Question et reponse sont enregistrees ensemble, une fois la reponse obtenue :
+    // un nouvel essai apres une panne ne cree donc pas de doublon.
+    const [, assistantMsg] = await this.prisma.$transaction([
+      this.prisma.message.create({
+        data: {
+          conversationId: id,
+          role: 'USER',
+          content: analysis.originalQuery,
+          detectedLang: analysis.detectedLang,
+          createdAt: askedAt,
         },
-      },
-    });
+      }),
+      this.prisma.message.create({
+        data: {
+          conversationId: id,
+          role: 'ASSISTANT',
+          content: ragResult.answer,
+          detectedLang: answerLang,
+          status: ragResult.status,
+          followUps: ragResult.followUps,
+          uncertaintyNote: ragResult.uncertaintyNote,
+          latencyMs,
+          createdAt: new Date(Math.max(Date.now(), askedAt.getTime() + 1)),
+          citations: {
+            create: ragResult.citations.map((c) => ({
+              chunkId: c.chunkId,
+              label: c.label,
+              documentTitle: c.documentTitle,
+              organization: c.organization,
+              officialUrl: c.officialUrl,
+              similarityScore: c.similarityScore,
+              excerpt: c.excerpt,
+            })),
+          },
+        },
+      }),
+      this.prisma.conversation.update({
+        where: { id },
+        data: {
+          updatedAt: new Date(),
+          session: { update: { expiresAt: sessionExpiry() } },
+          // Une salutation ne dit pas de quoi parle la discussion.
+          ...(conv.title === UNTITLED && !analysis.smallTalk
+            ? {
+                title: analysis.originalQuery.slice(0, 72),
+                detectedLang: analysis.detectedLang,
+              }
+            : {}),
+        },
+      }),
+    ]);
 
     return {
       messageId: assistantMsg.id,
       status: ragResult.status,
       answer: ragResult.answer,
-      detectedLang: analysis.detectedLang,
-      direction: analysis.direction,
+      detectedLang: answerLang,
+      direction: textDirection(answerLang, ragResult.answer),
       followUps: ragResult.followUps,
       citations: ragResult.citations,
       uncertaintyNote: ragResult.uncertaintyNote,
       latencyMs,
+    };
+  }
+
+  /** Reponse immediate, sans enregistrement ni appel au modele. */
+  private refusal(
+    status: 'PII_WARNING' | 'OUT_OF_SCOPE',
+    answerLang: SupportedLanguage,
+    startedAt: number,
+    message: (messages: (typeof SYSTEM_MESSAGES)['fr']) => string,
+  ) {
+    const lang = replyLanguage(answerLang);
+    const answer = message(SYSTEM_MESSAGES[lang]);
+    return {
+      status,
+      answer,
+      detectedLang: lang,
+      direction: textDirection(lang, answer),
+      followUps: [],
+      citations: [],
+      latencyMs: Math.round(performance.now() - startedAt),
     };
   }
 }

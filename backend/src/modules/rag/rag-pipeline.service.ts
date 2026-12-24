@@ -10,7 +10,14 @@ import {
 import {
   DarijaProcessorService,
   type LanguageAnalysis,
+  type SupportedLanguage,
 } from '../language-processing/darija-processor.service';
+import { resolveLanguage } from '../language-processing/response-language';
+import { smallTalkReply } from '../language-processing/small-talk';
+import {
+  replyLanguage,
+  SYSTEM_MESSAGES,
+} from '../language-processing/system-messages';
 import {
   EMBEDDING_PROVIDER,
   LLM_PROVIDER,
@@ -39,12 +46,25 @@ export interface RagResult {
   uncertaintyNote?: string;
 }
 
+/** Reponse brute du modele : rien ne garantit qu'elle respecte le format demande. */
 interface RawLlmPayload {
-  status?: 'ANSWERED' | 'CLARIFICATION' | 'INSUFFICIENT_SOURCES';
-  answer?: string;
-  citedLabels?: string[];
-  followUps?: string[];
-  uncertaintyNote?: string;
+  status?: unknown;
+  answer?: unknown;
+  citedLabels?: unknown;
+  followUps?: unknown;
+  uncertaintyNote?: unknown;
+}
+
+const MODEL_STATUSES = ['ANSWERED', 'CLARIFICATION', 'INSUFFICIENT_SOURCES'] as const;
+
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+function textList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => text(item) !== undefined)
+    : [];
 }
 
 interface SqlChunkRow {
@@ -57,6 +77,7 @@ interface SqlChunkRow {
   collectedAt: Date;
   sourceUpdatedAt: Date | null;
   content: string;
+  similarity: number | string;
   score: number | string;
 }
 
@@ -82,6 +103,7 @@ export class RagPipelineService {
     return Number(this.config.get<string>('RAG_RERANK_TOP_N') ?? 5);
   }
 
+  /** Passages verifies au-dessus du seuil, du plus pertinent au moins pertinent. */
   async retrieveRelevantChunks(
     analysis: LanguageAnalysis,
     limit = this.topK,
@@ -90,7 +112,10 @@ export class RagPipelineService {
     const [vector] = await this.embeddings.embed([retrievalText]);
     const orTsQuery = this.darija.buildSafeOrTsQuery(retrievalText);
     const candidates = await this.hybridSearchRrf(vector, orTsQuery, limit);
-    return this.rerankCandidates(candidates, analysis, this.rerankTopN);
+    const relevant = candidates.filter(
+      (c) => c.similarity >= this.minSimilarity,
+    );
+    return this.rerankCandidates(relevant, analysis, this.rerankTopN);
   }
 
   async execute(
@@ -98,18 +123,30 @@ export class RagPipelineService {
     history: Array<{ role: 'user' | 'assistant'; content: string }>,
     forcedLanguage?: string,
   ): Promise<RagResult> {
-    if (analysis.isOutOfScopeCandidate) {
-      return this.buildOutOfScopeResponse(forcedLanguage ?? analysis.detectedLang);
+    const targetLang = resolveLanguage(analysis.detectedLang, forcedLanguage);
+
+    if (analysis.smallTalk) {
+      return {
+        status: 'CLARIFICATION',
+        ...smallTalkReply(analysis.smallTalk, targetLang),
+        citations: [],
+      };
     }
 
-    const reranked = await this.retrieveRelevantChunks(analysis, this.topK);
-    const bestScore = reranked[0]?.score ?? 0;
+    if (analysis.isOutOfScopeCandidate) {
+      return this.buildOutOfScopeResponse(targetLang);
+    }
 
-    if (reranked.length === 0 || bestScore < this.minSimilarity) {
-      return this.buildInsufficientSourcesResponse(
-        forcedLanguage ?? analysis.detectedLang,
-        reranked,
-      );
+    const earlierQuestions = history
+      .filter((m) => m.role === 'user')
+      .map((m) => m.content);
+    const reranked = await this.retrieveRelevantChunks(
+      this.darija.withContext(analysis, earlierQuestions),
+      this.topK,
+    );
+    if (reranked.length === 0) {
+      if (this.isUnclear(analysis)) return this.buildUnclearResponse(targetLang);
+      return this.buildInsufficientSourcesResponse(targetLang);
     }
 
     const labelMap = new Map<string, RankedChunk>();
@@ -121,11 +158,6 @@ export class RagPipelineService {
         : escapeXmlContent(chunk.content);
       return `<document id="${label}" title="${escapeXmlAttribute(chunk.documentTitle)}" organization="${escapeXmlAttribute(chunk.organization)}" url="${escapeXmlAttribute(chunk.officialUrl)}" collected_at="${chunk.collectedAt.toISOString().slice(0, 10)}">\n${safeContent}\n</document>`;
     });
-
-    const targetLang =
-      forcedLanguage && forcedLanguage !== 'auto'
-        ? forcedLanguage
-        : analysis.detectedLang;
 
     const systemPrompt = [
       "Tu es DarijaConnect, un assistant academique d'information et d'orientation sur les services publics marocains.",
@@ -159,24 +191,30 @@ export class RagPipelineService {
 
     const parsed = this.parseJsonSafely(rawOutput);
     const verifiedCitations = this.verifyCitations(
-      parsed.citedLabels ?? [],
+      textList(parsed.citedLabels),
       labelMap,
     );
+    const status = MODEL_STATUSES.find((s) => s === parsed.status);
+    const answer = text(parsed.answer);
+    const followUps = textList(parsed.followUps).slice(0, 3);
 
-    if (parsed.status === 'ANSWERED' && verifiedCitations.length === 0) {
-      return this.buildInsufficientSourcesResponse(targetLang, reranked);
+    if (
+      !status ||
+      !answer ||
+      (status === 'ANSWERED' && verifiedCitations.length === 0)
+    ) {
+      return {
+        ...this.buildInsufficientSourcesResponse(targetLang),
+        followUps,
+      };
     }
 
     return {
-      status: parsed.status ?? 'INSUFFICIENT_SOURCES',
-      answer:
-        parsed.answer ??
-        'Les sources disponibles ne permettent pas de formuler une reponse verifiee.',
-      followUps: Array.isArray(parsed.followUps)
-        ? parsed.followUps.slice(0, 3)
-        : [],
+      status,
+      answer,
+      followUps,
       citations: verifiedCitations,
-      uncertaintyNote: parsed.uncertaintyNote,
+      uncertaintyNote: text(parsed.uncertaintyNote),
     };
   }
 
@@ -239,6 +277,7 @@ export class RagPipelineService {
                  d."collectedAt",
                  d."sourceUpdatedAt",
                  c.content,
+                 COALESCE(1 - (c.embedding <=> ${vectorLiteral}::vector), 0)::double precision AS similarity,
                  GREATEST(cb.cos_sim, cb.rrf_score * 15.0)::double precision AS score
           FROM combined cb
           JOIN "DocumentChunk" c ON c.id = cb.id
@@ -258,6 +297,7 @@ export class RagPipelineService {
                  d."collectedAt",
                  d."sourceUpdatedAt",
                  c.content,
+                 (1 - (c.embedding <=> ${vectorLiteral}::vector))::double precision AS similarity,
                  (1 - (c.embedding <=> ${vectorLiteral}::vector))::double precision AS score
           FROM "DocumentChunk" c
           JOIN "Document" d ON d.id = c."documentId"
@@ -269,7 +309,11 @@ export class RagPipelineService {
           LIMIT ${limit}
         `);
 
-    return rows.map((r) => ({ ...r, score: Number(r.score) }));
+    return rows.map((r) => ({
+      ...r,
+      similarity: Number(r.similarity),
+      score: Number(r.score),
+    }));
   }
 
   private rerankCandidates(
@@ -307,7 +351,7 @@ export class RagPipelineService {
         officialUrl: chunk.officialUrl,
         collectedAt: chunk.collectedAt.toISOString(),
         sourceUpdatedAt: chunk.sourceUpdatedAt?.toISOString() ?? null,
-        similarityScore: chunk.score,
+        similarityScore: Number(chunk.similarity.toFixed(4)),
         excerpt:
           chunk.content.slice(0, 260).trim() +
           (chunk.content.length > 260 ? '...' : ''),
@@ -332,43 +376,40 @@ export class RagPipelineService {
     }
   }
 
-  private buildOutOfScopeResponse(lang: string): RagResult {
-    const isAr = lang === 'ar' || lang === 'darija_ar';
+  /** Deux ou trois mots sans demarche connue : mieux vaut demander laquelle. */
+  private isUnclear(analysis: LanguageAnalysis): boolean {
+    return (
+      analysis.expandedTerms.length === 0 &&
+      analysis.originalQuery.split(/\s+/).length <= 3
+    );
+  }
+
+  private buildUnclearResponse(lang: SupportedLanguage): RagResult {
+    const messages = SYSTEM_MESSAGES[replyLanguage(lang)];
     return {
-      status: 'OUT_OF_SCOPE',
-      answer: isAr
-        ? "\u0623\u0646\u0627 \u0645\u0633\u0627\u0639\u062F \u0645\u062E\u0635\u0635 \u063A\u064A\u0631 \u0644\u0644\u0645\u0639\u0644\u0648\u0645\u0627\u062A \u0648\u0627\u0644\u062A\u0648\u062C\u064A\u0647 \u062D\u0648\u0644 \u0627\u0644\u0645\u0633\u0627\u0637\u0631 \u0627\u0644\u0625\u062F\u0627\u0631\u064A\u0629 \u0627\u0644\u0645\u063A\u0631\u0628\u064A\u0629 \u0627\u0644\u0639\u0645\u0648\u0645\u064A\u0629. \u0645\u0627 \u0646\u0642\u062F\u0631\u0634 \u0646\u062C\u0627\u0648\u0628 \u0639\u0644\u0649 \u0645\u0648\u0627\u0636\u064A\u0639 \u062E\u0627\u0631\u062C \u0647\u0627\u062F \u0627\u0644\u0625\u0637\u0627\u0631."
-        : "Je suis un assistant dedie uniquement a l'information et a l'orientation sur les demarches administratives publiques marocaines. Cette question sort de mon perimetre.",
-      followUps: isAr
-        ? [
-            "\u0643\u064A\u0641\u0627\u0634 \u0646\u062E\u0631\u062C \u0639\u0642\u062F \u0627\u0644\u0627\u0632\u062F\u064A\u0627\u062F\u061F",
-            "\u0634\u0646\u0648 \u0627\u0644\u0648\u0631\u0627\u0642 \u062F\u064A\u0627\u0644 \u0634\u0647\u0627\u062F\u0629 \u0627\u0644\u0633\u0643\u0646\u0649\u061F",
-          ]
-        : [
-            'Comment obtenir un acte de naissance ?',
-            'Quels documents pour un certificat de residence ?',
-          ],
+      status: 'CLARIFICATION',
+      answer: messages.unclear,
+      followUps: messages.examples,
       citations: [],
     };
   }
 
-  private buildInsufficientSourcesResponse(
-    lang: string,
-    closest: RankedChunk[],
-  ): RagResult {
-    const isAr = lang === 'ar' || lang === 'darija_ar';
-    const note =
-      closest.length > 0
-        ? `Meilleur score documentaire trouve : ${closest[0].score.toFixed(2)} (seuil requis : ${this.minSimilarity}).`
-        : 'Aucun passage verifie ne correspond suffisamment a la requete.';
+  private buildOutOfScopeResponse(lang: SupportedLanguage): RagResult {
+    const messages = SYSTEM_MESSAGES[replyLanguage(lang)];
+    return {
+      status: 'OUT_OF_SCOPE',
+      answer: messages.outOfScope,
+      followUps: messages.examples,
+      citations: [],
+    };
+  }
+
+  private buildInsufficientSourcesResponse(lang: SupportedLanguage): RagResult {
     return {
       status: 'INSUFFICIENT_SOURCES',
-      answer: isAr
-        ? "\u0645\u0627 \u0644\u0642\u064A\u062A\u0634 \u0645\u0635\u0627\u062F\u0631 \u0631\u0633\u0645\u064A\u0629 \u0643\u0627\u0641\u064A\u0629 \u0641\u0642\u0627\u0639\u062F\u0629 \u0627\u0644\u0645\u0639\u0631\u0641\u0629 \u0628\u0627\u0634 \u0646\u062C\u0627\u0648\u0628\u0643 \u0628\u062F\u0642\u0629 \u0648\u0645\u0627 \u0628\u063A\u064A\u062A\u0634 \u0646\u062E\u062A\u0631\u0639 \u0645\u0639\u0644\u0648\u0645\u0629. \u0639\u0627\u0641\u0627\u0643 \u062A\u0623\u0643\u062F \u0645\u0628\u0627\u0634\u0631\u0629 \u0645\u0646 \u0627\u0644\u0628\u0648\u0627\u0628\u0629 \u0627\u0644\u0631\u0633\u0645\u064A\u0629 \u0627\u0644\u0645\u062E\u062A\u0635\u0629 \u0623\u0648 \u0639\u0627\u0648\u062F \u0635\u063A \u0627\u0644\u0633\u0624\u0627\u0644."
-        : "Je ne dispose pas de sources officielles suffisamment fiables dans la base documentaire pour repondre avec certitude, et je refuse d'inventer une procedure. Merci de consulter le portail officiel competent ou de reformuler votre question.",
+      answer: SYSTEM_MESSAGES[replyLanguage(lang)].insufficientSources,
       followUps: [],
       citations: [],
-      uncertaintyNote: note,
     };
   }
 }

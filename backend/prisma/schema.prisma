@@ -52,18 +52,19 @@ model Conversation {
 }
 
 model Message {
-  id             String            @id @default(uuid()) @db.Uuid
-  conversationId String            @db.Uuid
-  conversation   Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  role           MessageRole
-  content        String
-  detectedLang   String?
-  status         MessageStatus?
-  followUps      String[]          @default([])
-  latencyMs      Int?
-  createdAt      DateTime          @default(now())
-  citations      MessageCitation[]
-  feedback       Feedback?
+  id              String            @id @default(uuid()) @db.Uuid
+  conversationId  String            @db.Uuid
+  conversation    Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role            MessageRole
+  content         String
+  detectedLang    String?
+  status          MessageStatus?
+  followUps       String[]          @default([])
+  uncertaintyNote String?
+  latencyMs       Int?
+  createdAt       DateTime          @default(now())
+  citations       MessageCitation[]
+  feedback        Feedback?
 
   @@index([conversationId, createdAt])
 }
@@ -99,15 +100,15 @@ model Document {
 }
 
 model DocumentChunk {
-  id           String                    @id @default(uuid()) @db.Uuid
-  documentId   String                    @db.Uuid
-  document     Document                  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  id           String                       @id @default(uuid()) @db.Uuid
+  documentId   String                       @db.Uuid
+  document     Document                     @relation(fields: [documentId], references: [id], onDelete: Cascade)
   chunkIndex   Int
   content      String
   metadata     Json
   embedding    Unsupported("vector(1536)")?
   searchVector Unsupported("tsvector")?
-  createdAt    DateTime                  @default(now())
+  createdAt    DateTime                     @default(now())
   citations    MessageCitation[]
 
   @@unique([documentId, chunkIndex])

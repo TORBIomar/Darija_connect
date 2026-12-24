@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import * as cheerio from 'cheerio';
 import * as pdfParseModule from 'pdf-parse';
 import { PrismaService } from '../../prisma/prisma.service';
+import { cleanText } from '../../common/security/clean-text.util';
 import { ChunkingService } from '../rag/chunking.service';
 import {
   EMBEDDING_PROVIDER,
@@ -86,15 +87,20 @@ export class DocumentsIngestionService {
           'Fichier PDF invalide (signature binaire incorrecte).',
         );
       }
-      const parsed = await parsePdf(buffer);
-      return parsed.text.trim();
+      try {
+        return cleanText((await parsePdf(buffer)).text);
+      } catch {
+        throw new BadRequestException(
+          'Ce PDF est abîmé ou protégé par un mot de passe. Enregistrez-le à nouveau, ou collez son texte.',
+        );
+      }
     }
     if (mimeType === 'text/html') {
       const $ = cheerio.load(buffer.toString('utf8'));
       $('script, style, nav, footer, noscript, iframe').remove();
-      return $('body').text().replace(/\s+/g, ' ').trim();
+      return cleanText($('body').text().replace(/\s+/g, ' '));
     }
-    return buffer.toString('utf8').trim();
+    return cleanText(buffer.toString('utf8'));
   }
 
   async ingestBuffer(params: {
