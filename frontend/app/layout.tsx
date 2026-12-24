@@ -1,36 +1,43 @@
-import type { Metadata } from "next";
-import { Figtree, Noto_Sans_Arabic } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Readex_Pro } from "next/font/google";
+import { SiteHeader, SiteNavMobile } from "../components/SiteNav";
 import "./globals.css";
 
-const figtree = Figtree({
-  variable: "--font-figtree",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-});
-
-const notoArabic = Noto_Sans_Arabic({
-  variable: "--font-arabic",
-  subsets: ["arabic"],
-  weight: ["400", "500", "600", "700"],
+const readex = Readex_Pro({
+  variable: "--font-readex",
+  subsets: ["latin", "arabic"],
+  axes: ["HEXP"],
 });
 
 export const metadata: Metadata = {
-  title: "DarijaConnect - Assistant IA",
+  title: { default: "DarijaConnect", template: "%s | DarijaConnect" },
   description:
-    "Orientation citoyenne multilingue (Darija, Arabizi, Arabe, Francais) fondee sur des sources officielles verifiees.",
+    "Vos démarches administratives au Maroc, expliquées en darija, en arabe ou en français à partir de sources officielles.",
 };
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#1c2540" },
+  ],
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html
-      lang="fr"
-      className={`${figtree.variable} ${notoArabic.variable} h-full antialiased`}
-    >
-      <body className="h-screen overflow-hidden">{children}</body>
+    <html lang="fr" className={`${readex.variable} antialiased`}>
+      <body className="flex h-dvh flex-col">
+        <a
+          href="#contenu"
+          className="bouton sr-only focus:not-sr-only focus:absolute focus:z-10 focus:m-2 focus:px-4"
+        >
+          Aller au contenu
+        </a>
+        <SiteHeader />
+        <main id="contenu" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none">
+          {children}
+        </main>
+        <SiteNavMobile />
+      </body>
     </html>
   );
 }
