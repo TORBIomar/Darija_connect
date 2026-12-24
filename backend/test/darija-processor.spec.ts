@@ -73,4 +73,97 @@ describe('DarijaProcessorService', () => {
   ])('traite « %s » comme une question', (text) => {
     expect(new DarijaProcessorService().analyze(text).smallTalk).toBeNull();
   });
+
+  it.each([
+    ['Au revoir', 'goodbye', 'fr'],
+    ['bslama khouya', 'goodbye', 'darija_arabizi'],
+    ['بسلامة', 'goodbye', 'darija_ar'],
+    ['kidayr, labas 3lik?', 'greeting', 'darija_arabizi'],
+    ['مرحبا كيف حالك', 'greeting', 'ar'],
+    ['lah ykhalik', 'thanks', 'darija_arabizi'],
+    ['Bonjour, tu peux m’aider ?', 'help', 'fr'],
+    ['Qui es-tu ?', 'help', 'fr'],
+    ['chkoun nta?', 'help', 'darija_arabizi'],
+    ['3awni 3afak', 'help', 'darija_arabizi'],
+    ['شكون نتا؟', 'help', 'darija_ar'],
+    ['من أنت؟', 'help', 'ar'],
+  ])('accueille « %s » sans chercher de source', (text, smallTalk, lang) => {
+    expect(service.analyze(text)).toMatchObject({
+      smallTalk,
+      detectedLang: lang,
+    });
+  });
+
+  it.each([
+    'Le bureau ferme à 17h30 ?',
+    'Rendez-vous à 9h à la commune',
+    'Commune du 7e arrondissement',
+    'Dossier au 2ème étage',
+    'Mon fils a 5ans',
+    'photocopie format A5 ?',
+    'Mon logement T2 suffit-il ?',
+    'Quelle est la fin de validité du certificat ?',
+  ])('reconnait « %s » comme du francais', (text) => {
+    expect(service.analyze(text).detectedLang).toBe('fr');
+  });
+
+  it.each([
+    ['mnin nakhod livret de famille', 'darija_arabizi'],
+    ['lwraq dial lpasport', 'darija_arabizi'],
+    ['fin nakhod l acte de naissance', 'darija_arabizi'],
+    ['fin kayna lmoqata3a', 'darija_arabizi'],
+    ['ما هي عاصمة اليابان؟', 'ar'],
+  ])('reconnait la langue de « %s »', (text, lang) => {
+    expect(service.analyze(text).detectedLang).toBe(lang);
+  });
+
+  it.each([
+    ["fin nakhod 3a9d l'izdiyad", 'acte de naissance'],
+    ['kifach nakhod chahadat soukna', 'certificat de résidence'],
+    ['bghit nlegalizi lwra9', 'légalisation de signature'],
+    ['كيف أحصل على نسخة من رسم الولادة؟', 'acte de naissance'],
+    ['المصادقة على التوقيع', 'légalisation de signature'],
+    ['kifach njdd permis', 'permis de conduire'],
+  ])('comprend de quelle demarche parle « %s »', (text, term) => {
+    expect(service.analyze(text).expandedTerms).toContain(term);
+  });
+
+  it.each([
+    'Est-ce que je vais devoir me déplacer ?',
+    'Où se trouve la recette de l’administration fiscale ?',
+    'Quelle autorisation pour organiser un match de football ?',
+  ])('ne prend pas « %s » pour un hors sujet', (text) => {
+    expect(service.analyze(text).isOutOfScopeCandidate).toBe(false);
+  });
+
+  describe('question de suite', () => {
+    const earlier = ['Comment obtenir un acte de naissance ?', 'merci'];
+
+    it.each(['Combien ça coûte ?', 'w ch7al?', 'شحال كيسوى؟'])(
+      'cherche « %s » avec la demarche dont on parlait',
+      (text) => {
+        const result = service.withContext(service.analyze(text), earlier);
+        expect(result.expandedTerms).toContain('acte de naissance');
+        expect(result.originalQuery).toBe(text);
+      },
+    );
+
+    it('laisse seule une question qui nomme sa propre demarche', () => {
+      const own = service.analyze('Et pour le passeport ?');
+      expect(service.withContext(own, earlier)).toBe(own);
+    });
+
+    it('laisse seule la premiere question', () => {
+      const first = service.analyze('Combien ça coûte ?');
+      expect(service.withContext(first, [])).toBe(first);
+    });
+  });
+
+  it.each([
+    ['مشيت للمقاطعة وما قبلوش', 'darija_ar'],
+    ['Il habite au 5bis rue de Fès', 'fr'],
+    ['kanqelleb 3la wraq ljawaz', 'darija_arabizi'],
+  ])('reconnait aussi la langue de « %s »', (text, lang) => {
+    expect(service.analyze(text).detectedLang).toBe(lang);
+  });
 });

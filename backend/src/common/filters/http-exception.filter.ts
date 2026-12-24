@@ -50,7 +50,13 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         status = HttpStatus.BAD_REQUEST;
         message = 'Référence relationnelle invalide.';
       }
-    } else {
+    }
+
+    // Toute panne imprevue laisse une trace, y compris une erreur de base inconnue.
+    if (
+      status === HttpStatus.INTERNAL_SERVER_ERROR &&
+      !(exception instanceof HttpException)
+    ) {
       this.logger.error(
         `Erreur non gérée sur ${request.method} ${request.url}`,
         exception instanceof Error ? exception.stack : String(exception),

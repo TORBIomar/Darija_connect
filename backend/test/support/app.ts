@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
 import { randomUUID } from 'node:crypto';
 import type { App } from 'supertest/types';
 import { AppModule } from '../../src/app.module';
@@ -44,8 +45,10 @@ export class FakeLlm {
 class FakeEmbeddings {
   readonly name = 'fake-embeddings';
   readonly dimensions = DIMENSIONS;
+  texts: string[] = [];
 
   embed(texts: string[]): Promise<number[][]> {
+    this.texts.push(...texts);
     return Promise.resolve(
       texts.map((text) => {
         const match = /\[cos=([\d.]+)\]/.exec(text);
@@ -57,11 +60,12 @@ class FakeEmbeddings {
 
 export async function startApp() {
   const llm = new FakeLlm();
+  const embeddings = new FakeEmbeddings();
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(LLM_PROVIDER)
     .useValue(llm)
     .overrideProvider(EMBEDDING_PROVIDER)
-    .useValue(new FakeEmbeddings())
+    .useValue(embeddings)
     .compile();
 
   const app: INestApplication<App> = moduleRef.createNestApplication();
@@ -70,16 +74,21 @@ export async function startApp() {
 
   const prisma = app.get(PrismaService);
   const ingestion = app.get(DocumentsIngestionService);
+  const throttler = app.get<ThrottlerStorageService>(ThrottlerStorage);
 
   return {
     app,
     llm,
+    embeddings,
     prisma,
     http: app.getHttpServer(),
     async reset() {
       await prisma.anonymousSession.deleteMany();
       await prisma.officialSource.deleteMany();
+      // Chaque test est un nouveau visiteur pour la limite de requetes.
+      throttler.onApplicationShutdown();
       llm.calls = [];
+      embeddings.texts = [];
     },
     async indexDocument(title: string, content: string, cosine: number) {
       const source = await prisma.officialSource.create({

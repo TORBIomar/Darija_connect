@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { CleanText } from '../../../common/security/clean-text.util';
 import {
   IsIn,
   IsOptional,
@@ -22,6 +23,7 @@ export class CreateConversationDto {
 
 export class SendMessageDto {
   @ApiProperty({ example: 'ch7al khass wra9 l 3a9d zdiyad?' })
+  @CleanText()
   @IsString()
   @MinLength(2)
   @MaxLength(2000)

@@ -118,3 +118,4 @@ Les tests remplacent le modèle de langage et les embeddings : ils ne mesurent p
 - Un PDF scanné (images sans texte) est refusé : il n’y a pas de reconnaissance de caractères.
 - Le seuil de pertinence dépend du modèle d’embeddings : vérifiez-le si vous en changez.
 - La détection des données personnelles repose sur des expressions régulières et peut en manquer.
+- La détection des injections de prompt aussi : elle laisse passer les formulations nouvelles. La protection principale reste l’obligation de citer un document indexé.

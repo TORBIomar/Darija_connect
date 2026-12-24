@@ -10,12 +10,14 @@ import {
 import {
   DarijaProcessorService,
   type LanguageAnalysis,
+  type SupportedLanguage,
 } from '../language-processing/darija-processor.service';
-import {
-  resolveLanguage,
-  usesArabicScript,
-} from '../language-processing/response-language';
+import { resolveLanguage } from '../language-processing/response-language';
 import { smallTalkReply } from '../language-processing/small-talk';
+import {
+  replyLanguage,
+  SYSTEM_MESSAGES,
+} from '../language-processing/system-messages';
 import {
   EMBEDDING_PROVIDER,
   LLM_PROVIDER,
@@ -135,8 +137,15 @@ export class RagPipelineService {
       return this.buildOutOfScopeResponse(targetLang);
     }
 
-    const reranked = await this.retrieveRelevantChunks(analysis, this.topK);
+    const earlierQuestions = history
+      .filter((m) => m.role === 'user')
+      .map((m) => m.content);
+    const reranked = await this.retrieveRelevantChunks(
+      this.darija.withContext(analysis, earlierQuestions),
+      this.topK,
+    );
     if (reranked.length === 0) {
+      if (this.isUnclear(analysis)) return this.buildUnclearResponse(targetLang);
       return this.buildInsufficientSourcesResponse(targetLang);
     }
 
@@ -367,32 +376,38 @@ export class RagPipelineService {
     }
   }
 
-  private buildOutOfScopeResponse(lang: string): RagResult {
-    const isAr = usesArabicScript(lang);
+  /** Deux ou trois mots sans demarche connue : mieux vaut demander laquelle. */
+  private isUnclear(analysis: LanguageAnalysis): boolean {
+    return (
+      analysis.expandedTerms.length === 0 &&
+      analysis.originalQuery.split(/\s+/).length <= 3
+    );
+  }
+
+  private buildUnclearResponse(lang: SupportedLanguage): RagResult {
+    const messages = SYSTEM_MESSAGES[replyLanguage(lang)];
     return {
-      status: 'OUT_OF_SCOPE',
-      answer: isAr
-        ? "\u0623\u0646\u0627 \u0645\u0633\u0627\u0639\u062F \u0645\u062E\u0635\u0635 \u063A\u064A\u0631 \u0644\u0644\u0645\u0639\u0644\u0648\u0645\u0627\u062A \u0648\u0627\u0644\u062A\u0648\u062C\u064A\u0647 \u062D\u0648\u0644 \u0627\u0644\u0645\u0633\u0627\u0637\u0631 \u0627\u0644\u0625\u062F\u0627\u0631\u064A\u0629 \u0627\u0644\u0645\u063A\u0631\u0628\u064A\u0629 \u0627\u0644\u0639\u0645\u0648\u0645\u064A\u0629. \u0645\u0627 \u0646\u0642\u062F\u0631\u0634 \u0646\u062C\u0627\u0648\u0628 \u0639\u0644\u0649 \u0645\u0648\u0627\u0636\u064A\u0639 \u062E\u0627\u0631\u062C \u0647\u0627\u062F \u0627\u0644\u0625\u0637\u0627\u0631."
-        : "Je réponds uniquement aux questions sur les démarches administratives marocaines. Celle-ci sort de mon périmètre.",
-      followUps: isAr
-        ? [
-            "\u0643\u064A\u0641\u0627\u0634 \u0646\u062E\u0631\u062C \u0639\u0642\u062F \u0627\u0644\u0627\u0632\u062F\u064A\u0627\u062F\u061F",
-            "\u0634\u0646\u0648 \u0627\u0644\u0648\u0631\u0627\u0642 \u062F\u064A\u0627\u0644 \u0634\u0647\u0627\u062F\u0629 \u0627\u0644\u0633\u0643\u0646\u0649\u061F",
-          ]
-        : [
-            'Comment obtenir un acte de naissance ?',
-            'Quels documents pour un certificat de résidence ?',
-          ],
+      status: 'CLARIFICATION',
+      answer: messages.unclear,
+      followUps: messages.examples,
       citations: [],
     };
   }
 
-  private buildInsufficientSourcesResponse(lang: string): RagResult {
+  private buildOutOfScopeResponse(lang: SupportedLanguage): RagResult {
+    const messages = SYSTEM_MESSAGES[replyLanguage(lang)];
+    return {
+      status: 'OUT_OF_SCOPE',
+      answer: messages.outOfScope,
+      followUps: messages.examples,
+      citations: [],
+    };
+  }
+
+  private buildInsufficientSourcesResponse(lang: SupportedLanguage): RagResult {
     return {
       status: 'INSUFFICIENT_SOURCES',
-      answer: usesArabicScript(lang)
-        ? 'ما لقيتش مصادر رسمية كافية فقاعدة المعرفة باش نجاوبك بدقة وما بغيتش نخترع معلومة. عافاك تأكد مباشرة من البوابة الرسمية المختصة أو عاود صغ السؤال.'
-        : "Je n'ai pas trouvé de source officielle qui réponde assez directement à votre question, et je préfère ne pas inventer une procédure. Consultez le portail officiel compétent ou reformulez votre question.",
+      answer: SYSTEM_MESSAGES[replyLanguage(lang)].insufficientSources,
       followUps: [],
       citations: [],
     };

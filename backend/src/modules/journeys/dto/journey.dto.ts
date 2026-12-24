@@ -1,8 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { CleanText } from '../../../common/security/clean-text.util';
 
 export class GenerateJourneyDto {
   @ApiProperty({ example: 'Comment obtenir une copie integrale acte de naissance ?' })
+  @CleanText()
   @IsString()
   @MinLength(3)
   @MaxLength(500)
