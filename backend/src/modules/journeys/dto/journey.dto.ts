@@ -8,8 +8,8 @@ export class GenerateJourneyDto {
   @MaxLength(500)
   query!: string;
 
-  @ApiPropertyOptional({ enum: ['auto', 'darija_ar', 'ar', 'fr'], default: 'auto' })
+  @ApiPropertyOptional({ enum: ['auto', 'darija_ar', 'darija_arabizi', 'ar', 'fr'], default: 'auto' })
   @IsOptional()
-  @IsIn(['auto', 'darija_ar', 'ar', 'fr'])
+  @IsIn(['auto', 'darija_ar', 'darija_arabizi', 'ar', 'fr'])
   targetLang?: string;
 }

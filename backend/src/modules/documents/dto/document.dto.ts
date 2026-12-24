@@ -44,21 +44,31 @@ export class IngestTextDto extends IngestFileMetaDto {
   mimeType?: 'text/plain' | 'text/html';
 }
 
-export class ExplainTextDto {
-  @ApiProperty({ description: 'Texte du document administratif public a expliquer' })
-  @IsString()
-  @MinLength(20)
-  @MaxLength(30000)
-  content!: string;
+export const EXPLAIN_LANGUAGES = [
+  'darija_ar',
+  'darija_arabizi',
+  'ar',
+  'fr',
+] as const;
+export type ExplainLanguage = (typeof EXPLAIN_LANGUAGES)[number];
 
-  @ApiPropertyOptional({ enum: ['darija_ar', 'ar', 'fr'], default: 'darija_ar' })
+export class ExplainFileDto {
+  @ApiPropertyOptional({ enum: EXPLAIN_LANGUAGES, default: 'darija_ar' })
   @IsOptional()
-  @IsIn(['darija_ar', 'ar', 'fr'])
-  targetLang?: 'darija_ar' | 'ar' | 'fr';
+  @IsIn(EXPLAIN_LANGUAGES)
+  targetLang?: ExplainLanguage;
 
   @ApiPropertyOptional({ description: 'Question specifique sur le document' })
   @IsOptional()
   @IsString()
   @MaxLength(500)
   question?: string;
+}
+
+export class ExplainTextDto extends ExplainFileDto {
+  @ApiProperty({ description: 'Texte du document administratif public a expliquer' })
+  @IsString()
+  @MinLength(20)
+  @MaxLength(30000)
+  content!: string;
 }

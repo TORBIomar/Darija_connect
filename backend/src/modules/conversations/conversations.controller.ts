@@ -8,16 +8,27 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
-  Query,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import { isUUID } from 'class-validator';
 import { PrismaService } from '../../prisma/prisma.service';
 import { inspectAndSanitizePii } from '../../common/security/pii-sanitizer.util';
+import {
+  requireSessionId,
+  SESSION_HEADER,
+} from '../../common/security/session-id.util';
 import { detectPromptInjection } from '../../common/security/prompt-injection.util';
 import { DarijaProcessorService } from '../language-processing/darija-processor.service';
+import {
+  resolveLanguage,
+  textDirection,
+  usesArabicScript,
+} from '../language-processing/response-language';
 import { RagPipelineService } from '../rag/rag-pipeline.service';
 import { CreateConversationDto, SendMessageDto } from './dto/chat.dto';
+
+const HISTORY_SIZE = 10;
 
 @ApiTags('Conversations')
 @Controller('conversations')
@@ -50,7 +61,7 @@ export class ConversationsController {
     const conversation = await this.prisma.conversation.create({
       data: {
         sessionId: session.id,
-        title: 'Nouvelle demarche',
+        title: 'Nouvelle démarche',
       },
     });
     return { ...conversation, sessionId: session.id };
@@ -59,14 +70,9 @@ export class ConversationsController {
   @Get()
   @ApiOperation({ summary: "Liste les conversations d'une session anonyme" })
   async listBySession(
-    @Query('sessionId') querySessionId?: string,
-    @Headers('x-session-id') headerSessionId?: string,
+    @Headers(SESSION_HEADER) sessionId?: string,
   ) {
-    const sessionId = headerSessionId ?? querySessionId;
-    if (!sessionId) return [];
-    const uuidRegex =
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!uuidRegex.test(sessionId)) return [];
+    if (!sessionId || !isUUID(sessionId)) return [];
 
     return this.prisma.conversation.findMany({
       where: { sessionId },
@@ -85,9 +91,12 @@ export class ConversationsController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Recupere une conversation avec ses messages et citations' })
-  async getConversation(@Param('id', ParseUUIDPipe) id: string) {
-    const conversation = await this.prisma.conversation.findUnique({
-      where: { id },
+  async getConversation(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers(SESSION_HEADER) sessionHeader?: string,
+  ) {
+    const conversation = await this.prisma.conversation.findFirst({
+      where: { id, sessionId: requireSessionId(sessionHeader) },
       include: {
         messages: {
           orderBy: { createdAt: 'asc' },
@@ -98,13 +107,25 @@ export class ConversationsController {
     if (!conversation) {
       throw new NotFoundException('Conversation introuvable.');
     }
-    return conversation;
+    return {
+      ...conversation,
+      messages: conversation.messages.map((m) => ({
+        ...m,
+        direction: textDirection(m.detectedLang, m.content),
+      })),
+    };
   }
 
   @Delete(':id')
   @ApiOperation({ summary: 'Supprime une conversation anonyme' })
-  async deleteConversation(@Param('id', ParseUUIDPipe) id: string) {
-    await this.prisma.conversation.delete({ where: { id } });
+  async deleteConversation(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers(SESSION_HEADER) sessionHeader?: string,
+  ) {
+    const { count } = await this.prisma.conversation.deleteMany({
+      where: { id, sessionId: requireSessionId(sessionHeader) },
+    });
+    if (count === 0) throw new NotFoundException('Conversation introuvable.');
     return { deleted: true, id };
   }
 
@@ -114,46 +135,51 @@ export class ConversationsController {
   async sendMessage(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: SendMessageDto,
+    @Headers(SESSION_HEADER) sessionHeader?: string,
   ) {
     const startedAt = performance.now();
 
-    const conv = await this.prisma.conversation.findUnique({ where: { id } });
+    const conv = await this.prisma.conversation.findFirst({
+      where: { id, sessionId: requireSessionId(sessionHeader) },
+    });
     if (!conv) {
       throw new NotFoundException('Conversation introuvable.');
     }
 
+    const analysis = this.darija.analyze(dto.content);
+    const answerLang = resolveLanguage(
+      analysis.detectedLang,
+      dto.preferredLang,
+    );
+
     const pii = inspectAndSanitizePii(dto.content);
     if (pii.hasSensitiveData) {
-      return {
-        status: 'PII_WARNING',
-        answer: `Attention : pour votre securite, ne saisissez jamais de donnees personnelles sensibles (${pii.detectedTypes.join(', ')}). Votre message n'a pas ete enregistre ni envoye au modele d'IA. Reformulez sans identifiant personnel.`,
-        detectedLang: 'fr',
-        direction: 'ltr',
-        followUps: [],
-        citations: [],
-        latencyMs: Math.round(performance.now() - startedAt),
-      };
+      const types = pii.detectedTypes.join(', ');
+      return this.refusal(
+        'PII_WARNING',
+        answerLang,
+        `Votre message contient des données personnelles (${types}). Il n'a été ni enregistré, ni envoyé au modèle d'IA. Reformulez-le sans ces informations.`,
+        `الرسالة ديالك فيها معلومات شخصية (${types}). ما تسجلاتش وما تصيفطاتش للذكاء الاصطناعي. عاود كتبها بلا هاد المعلومات.`,
+        startedAt,
+      );
     }
 
     if (detectPromptInjection(dto.content)) {
-      return {
-        status: 'OUT_OF_SCOPE',
-        answer:
-          "Votre message contient des instructions systeme non autorisees. DarijaConnect repond uniquement aux questions d'orientation administrative.",
-        detectedLang: 'fr',
-        direction: 'ltr',
-        followUps: [],
-        citations: [],
-        latencyMs: Math.round(performance.now() - startedAt),
-      };
+      return this.refusal(
+        'OUT_OF_SCOPE',
+        answerLang,
+        'Ce message contient des instructions destinées au système. DarijaConnect répond uniquement aux questions sur les démarches administratives.',
+        'هاد الرسالة فيها تعليمات موجهة للنظام. DarijaConnect كيجاوب غير على الأسئلة ديال المساطر الإدارية.',
+        startedAt,
+      );
     }
 
-    const analysis = this.darija.analyze(dto.content);
     const historyRows = await this.prisma.message.findMany({
       where: { conversationId: id },
-      orderBy: { createdAt: 'asc' },
-      take: 10,
+      orderBy: { createdAt: 'desc' },
+      take: HISTORY_SIZE,
     });
+    historyRows.reverse();
 
     await this.prisma.message.create({
       data: {
@@ -189,7 +215,7 @@ export class ConversationsController {
         conversationId: id,
         role: 'ASSISTANT',
         content: ragResult.answer,
-        detectedLang: analysis.detectedLang,
+        detectedLang: answerLang,
         status: ragResult.status,
         followUps: ragResult.followUps,
         latencyMs,
@@ -211,12 +237,32 @@ export class ConversationsController {
       messageId: assistantMsg.id,
       status: ragResult.status,
       answer: ragResult.answer,
-      detectedLang: analysis.detectedLang,
-      direction: analysis.direction,
+      detectedLang: answerLang,
+      direction: textDirection(answerLang, ragResult.answer),
       followUps: ragResult.followUps,
       citations: ragResult.citations,
       uncertaintyNote: ragResult.uncertaintyNote,
       latencyMs,
+    };
+  }
+
+  /** Reponse immediate, sans enregistrement ni appel au modele. */
+  private refusal(
+    status: 'PII_WARNING' | 'OUT_OF_SCOPE',
+    lang: string,
+    french: string,
+    arabic: string,
+    startedAt: number,
+  ) {
+    const inArabic = usesArabicScript(lang);
+    return {
+      status,
+      answer: inArabic ? arabic : french,
+      detectedLang: inArabic ? lang : 'fr',
+      direction: inArabic ? 'rtl' : 'ltr',
+      followUps: [],
+      citations: [],
+      latencyMs: Math.round(performance.now() - startedAt),
     };
   }
 }
