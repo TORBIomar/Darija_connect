@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError } from "../lib/api";
+import { api, ApiError, askQuestion } from "../lib/api";
 import { getSessionId } from "../lib/session";
 
 const SESSION = "5f0c5b52-9f0e-4c39-8a43-0d7a3a1f7a10";
@@ -92,5 +92,50 @@ describe("erreurs", () => {
     expect((error as ApiError).message).toBe(
       "Le service ne répond pas. Vérifiez votre connexion, puis réessayez.",
     );
+  });
+});
+
+describe("envoi d'une question", () => {
+  const answer = { messageId: "m1", status: "ANSWERED", answer: "Réponse." };
+
+  /** Répond dans l'ordre et note chaque appel. */
+  function script(...replies: Array<[number, unknown]>) {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push(`${init.method} ${url.split("/api/v1")[1]}`);
+      const [status, body] = replies[calls.length - 1];
+      return new Response(JSON.stringify(body), { status });
+    });
+    return calls;
+  }
+
+  it("continue la discussion ouverte", async () => {
+    const calls = script([201, answer]);
+    const sent = await askQuestion("c1", "Question ?", "auto");
+    expect(sent).toMatchObject({ conversationId: "c1", restarted: false, response: answer });
+    expect(calls).toEqual(["POST /conversations/c1/messages"]);
+  });
+
+  it("ouvre une nouvelle discussion quand l'ancienne a expiré", async () => {
+    const calls = script(
+      [404, { message: "Conversation introuvable." }],
+      [201, { id: "c2", sessionId: SESSION }],
+      [201, answer],
+    );
+    const created = vi.fn();
+    const sent = await askQuestion("c1", "Question ?", "auto", created);
+    expect(sent).toMatchObject({ conversationId: "c2", restarted: true, response: answer });
+    expect(created).toHaveBeenCalledWith("c2", true);
+    expect(calls).toEqual([
+      "POST /conversations/c1/messages",
+      "POST /conversations",
+      "POST /conversations/c2/messages",
+    ]);
+  });
+
+  it("ne recommence pas pour une autre erreur", async () => {
+    const calls = script([503, { message: "panne" }]);
+    await expect(askQuestion("c1", "Question ?", "auto")).rejects.toMatchObject({ status: 503 });
+    expect(calls).toHaveLength(1);
   });
 });

@@ -9,7 +9,11 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { ExplainFileDto, ExplainTextDto } from './dto/document.dto';
+import {
+  ExplainFileDto,
+  ExplainTextDto,
+  MIN_EXPLAIN_LENGTH,
+} from './dto/document.dto';
 import { DocumentsExplainService } from './documents-explain.service';
 import { DocumentsIngestionService } from './documents-ingestion.service';
 
@@ -58,6 +62,12 @@ export class DocumentsExplainController {
       file.buffer,
       file.mimetype,
     );
+    // Un scan ne contient que des images : le modele inventerait une explication.
+    if (text.length < MIN_EXPLAIN_LENGTH) {
+      throw new BadRequestException(
+        "Aucun texte lisible dans ce fichier. S'il s'agit d'un scan ou d'une photo, recopiez le texte.",
+      );
+    }
     return this.explainer.explain({
       content: text,
       targetLang: dto.targetLang ?? 'darija_ar',

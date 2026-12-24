@@ -43,6 +43,7 @@ export interface ConversationDetail extends ConversationSummary {
     direction?: "ltr" | "rtl";
     citations?: Citation[];
     followUps?: string[];
+    uncertaintyNote?: string | null;
     feedback?: { helpful: boolean } | null;
   }>;
 }
@@ -275,3 +276,28 @@ export const api = {
       headers: { "x-admin-api-key": adminKey },
     }),
 };
+
+/**
+ * Envoie une question. Une discussion expirée ou supprimée dans un autre onglet
+ * n'existe plus côté serveur : la question en ouvre alors une nouvelle.
+ */
+export async function askQuestion(
+  conversationId: string | null,
+  content: string,
+  language: string,
+  onCreated?: (id: string, restarted: boolean) => void,
+) {
+  if (conversationId) {
+    try {
+      const response = await api.sendMessage(conversationId, content, language);
+      return { conversationId, restarted: false, response };
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 404)) throw e;
+    }
+  }
+  const restarted = conversationId !== null;
+  const { id } = await api.createConversation();
+  onCreated?.(id, restarted);
+  const response = await api.sendMessage(id, content, language);
+  return { conversationId: id, restarted, response };
+}

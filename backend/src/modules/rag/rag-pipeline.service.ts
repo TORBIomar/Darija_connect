@@ -15,6 +15,7 @@ import {
   resolveLanguage,
   usesArabicScript,
 } from '../language-processing/response-language';
+import { smallTalkReply } from '../language-processing/small-talk';
 import {
   EMBEDDING_PROVIDER,
   LLM_PROVIDER,
@@ -43,12 +44,25 @@ export interface RagResult {
   uncertaintyNote?: string;
 }
 
+/** Reponse brute du modele : rien ne garantit qu'elle respecte le format demande. */
 interface RawLlmPayload {
-  status?: 'ANSWERED' | 'CLARIFICATION' | 'INSUFFICIENT_SOURCES';
-  answer?: string;
-  citedLabels?: string[];
-  followUps?: string[];
-  uncertaintyNote?: string;
+  status?: unknown;
+  answer?: unknown;
+  citedLabels?: unknown;
+  followUps?: unknown;
+  uncertaintyNote?: unknown;
+}
+
+const MODEL_STATUSES = ['ANSWERED', 'CLARIFICATION', 'INSUFFICIENT_SOURCES'] as const;
+
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+function textList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => text(item) !== undefined)
+    : [];
 }
 
 interface SqlChunkRow {
@@ -109,6 +123,14 @@ export class RagPipelineService {
   ): Promise<RagResult> {
     const targetLang = resolveLanguage(analysis.detectedLang, forcedLanguage);
 
+    if (analysis.smallTalk) {
+      return {
+        status: 'CLARIFICATION',
+        ...smallTalkReply(analysis.smallTalk, targetLang),
+        citations: [],
+      };
+    }
+
     if (analysis.isOutOfScopeCandidate) {
       return this.buildOutOfScopeResponse(targetLang);
     }
@@ -160,24 +182,30 @@ export class RagPipelineService {
 
     const parsed = this.parseJsonSafely(rawOutput);
     const verifiedCitations = this.verifyCitations(
-      parsed.citedLabels ?? [],
+      textList(parsed.citedLabels),
       labelMap,
     );
+    const status = MODEL_STATUSES.find((s) => s === parsed.status);
+    const answer = text(parsed.answer);
+    const followUps = textList(parsed.followUps).slice(0, 3);
 
-    if (parsed.status === 'ANSWERED' && verifiedCitations.length === 0) {
-      return this.buildInsufficientSourcesResponse(targetLang);
+    if (
+      !status ||
+      !answer ||
+      (status === 'ANSWERED' && verifiedCitations.length === 0)
+    ) {
+      return {
+        ...this.buildInsufficientSourcesResponse(targetLang),
+        followUps,
+      };
     }
 
     return {
-      status: parsed.status ?? 'INSUFFICIENT_SOURCES',
-      answer:
-        parsed.answer ??
-        'Les sources disponibles ne permettent pas de formuler une réponse vérifiée.',
-      followUps: Array.isArray(parsed.followUps)
-        ? parsed.followUps.slice(0, 3)
-        : [],
+      status,
+      answer,
+      followUps,
       citations: verifiedCitations,
-      uncertaintyNote: parsed.uncertaintyNote,
+      uncertaintyNote: text(parsed.uncertaintyNote),
     };
   }
 

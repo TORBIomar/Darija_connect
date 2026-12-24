@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorMessage, type ConversationSummary } from "../lib/api";
+import { api, askQuestion, errorMessage, type ConversationSummary } from "../lib/api";
 import { isArabic } from "../lib/labels";
 import { useStored } from "../lib/useStored";
 import { Answer, type AnswerItem } from "./Answer";
@@ -86,6 +86,7 @@ export function Assistant() {
                 status: m.status,
                 citations: m.citations ?? [],
                 followUps: m.followUps ?? [],
+                note: m.uncertaintyNote ?? undefined,
                 helpful: m.feedback?.helpful,
               },
         ),
@@ -103,12 +104,12 @@ export function Assistant() {
     setFailure(null);
     setWaiting(true);
     try {
-      let id = current.id;
-      if (!id) {
-        id = (await api.createConversation()).id;
-        if (view.current === asked) setCurrent({ id, title: text });
-      }
-      const res = await api.sendMessage(id, text, language);
+      const { response: res } = await askQuestion(current.id, text, language, (id, restarted) => {
+        if (view.current !== asked) return;
+        setCurrent({ id, title: text });
+        // L'ancienne discussion n'existe plus : seule la question posée est reprise.
+        if (restarted) setTurns((previous) => previous.slice(-1));
+      });
       refreshList();
       if (view.current !== asked) return;
       setTurns((previous) => [

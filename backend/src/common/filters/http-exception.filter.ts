@@ -5,6 +5,7 @@ import {
   HttpException,
   HttpStatus,
   Logger,
+  PayloadTooLargeException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Request, Response } from 'express';
@@ -21,7 +22,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let message: string | string[] = 'Une erreur interne est survenue.';
 
-    if (exception instanceof HttpException) {
+    if (exception instanceof PayloadTooLargeException) {
+      status = exception.getStatus();
+      message = `Fichier trop lourd : ${process.env.MAX_UPLOAD_SIZE_MB ?? 8} Mo au plus.`;
+    } else if (exception instanceof HttpException) {
       status = exception.getStatus();
       const body = exception.getResponse();
       if (typeof body === 'string') {

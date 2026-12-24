@@ -86,8 +86,13 @@ export class DocumentsIngestionService {
           'Fichier PDF invalide (signature binaire incorrecte).',
         );
       }
-      const parsed = await parsePdf(buffer);
-      return parsed.text.trim();
+      try {
+        return (await parsePdf(buffer)).text.trim();
+      } catch {
+        throw new BadRequestException(
+          'Ce PDF est abîmé ou protégé par un mot de passe. Enregistrez-le à nouveau, ou collez son texte.',
+        );
+      }
     }
     if (mimeType === 'text/html') {
       const $ = cheerio.load(buffer.toString('utf8'));

@@ -44,4 +44,33 @@ describe('DarijaProcessorService', () => {
       service.analyze("\u0634\u0646\u0648 \u0647\u0648 \u0627\u0644\u0637\u0642\u0633 \u063A\u062F\u0627\u061F").isOutOfScopeCandidate,
     ).toBe(true);
   });
+
+  it.each([
+    ['salam', 'greeting', 'darija_arabizi'],
+    ['Salaaam khouya, labas ?', 'greeting', 'darija_arabizi'],
+    ['salam 3alaykoum', 'greeting', 'darija_arabizi'],
+    ['السلام عليكم ورحمة الله', 'greeting', 'darija_ar'],
+    ['صباح الخير', 'greeting', 'darija_ar'],
+    ['Bonjour !', 'greeting', 'fr'],
+    ['Bonsoir, ça va ?', 'greeting', 'fr'],
+    ['merci beaucoup', 'thanks', 'fr'],
+    ['chokran bzaf', 'thanks', 'darija_arabizi'],
+    ['شكرا جزيلا', 'thanks', 'darija_ar'],
+  ])('reconnait « %s » comme une politesse', (text, smallTalk, lang) => {
+    expect(new DarijaProcessorService().analyze(text)).toMatchObject({
+      smallTalk,
+      detectedLang: lang,
+    });
+  });
+
+  it.each([
+    'salam, bghit nkhrj chahadat sokna',
+    'السلام عليكم، شنو الوراق ديال البطاقة الوطنية؟',
+    'Bonjour, comment obtenir un acte de naissance ?',
+    'merci, et pour le passeport ?',
+    'acte de naissance',
+    '??',
+  ])('traite « %s » comme une question', (text) => {
+    expect(new DarijaProcessorService().analyze(text).smallTalk).toBeNull();
+  });
 });

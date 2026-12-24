@@ -1,27 +1,59 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { api, errorMessage, type JourneyResponse } from "../lib/api";
-import { isArabic, plural } from "../lib/labels";
-import { useStored } from "../lib/useStored";
+import { api, errorMessage } from "../lib/api";
+import {
+  addDossier,
+  openDossier,
+  progressLabel,
+  readShelf,
+  removeDossier,
+  togglePiece,
+  type Dossier,
+  type LegacyDossier,
+  type Shelf,
+} from "../lib/dossiers";
+import { isArabic } from "../lib/labels";
+import { updateStored, useStored } from "../lib/useStored";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { LanguageSelect } from "./LanguageSelect";
 import { ErrorNote, FieldError } from "./Page";
 
-type Journey = NonNullable<JourneyResponse["journey"]>;
-interface SavedDossier {
-  journey: Journey;
-  gathered: string[];
+const SHELF_KEY = "dc_dossiers";
+const LEGACY_KEY = "dc_dossier";
+const TITLE_ID = "dossier-titre";
+
+/** Attend l'affichage du dossier avant d'y amener l'usager. */
+function showFolder(focus: boolean) {
+  requestAnimationFrame(() => {
+    const title = document.getElementById(TITLE_ID);
+    if (focus) title?.focus({ preventScroll: true });
+    title?.closest("section")?.scrollIntoView({ block: "start" });
+  });
 }
 
 export function DossierBuilder() {
   const [query, setQuery] = useState("");
   const [queryError, setQueryError] = useState<string | null>(null);
   const [language, setLanguage] = useStored("dc_dossier_language", "fr");
-  const [saved, setSaved] = useStored<SavedDossier | null>("dc_dossier", null);
+  const [stored] = useStored<Shelf | null>(SHELF_KEY, null);
+  const [legacy, clearLegacy] = useStored<LegacyDossier | null>(LEGACY_KEY, null);
+  const [toDelete, setToDelete] = useState<Dossier | null>(null);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
+
+  const shelf = readShelf(stored, legacy);
+  const open = shelf.items.find((d) => d.id === shelf.openId);
+
+  function change(next: (shelf: Shelf) => Shelf) {
+    updateStored<Shelf | null>("local", SHELF_KEY, null, (current) =>
+      next(readShelf(current, legacy)),
+    );
+    // Repris dans la nouvelle liste : supprimer un dossier doit l'effacer partout.
+    if (legacy) clearLegacy(null);
+  }
 
   async function prepare() {
     if (loading) return;
@@ -36,8 +68,13 @@ export function DossierBuilder() {
     setNotice(null);
     try {
       const res = await api.generateJourney(text, language);
-      if (res.journey) setSaved({ journey: res.journey, gathered: [] });
-      else setNotice(res.message ?? "Aucune source officielle ne décrit cette démarche.");
+      const { journey } = res;
+      if (journey) {
+        change((s) => addDossier(s, { journey, query: text, language }));
+        showFolder(false);
+      } else {
+        setNotice(res.message ?? "Aucune source officielle ne décrit cette démarche.");
+      }
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -45,12 +82,10 @@ export function DossierBuilder() {
     }
   }
 
-  function toggle(piece: string) {
-    if (!saved) return;
-    const gathered = saved.gathered.includes(piece)
-      ? saved.gathered.filter((p) => p !== piece)
-      : [...saved.gathered, piece];
-    setSaved({ ...saved, gathered });
+  function remove(dossier: Dossier) {
+    change((s) => removeDossier(s, dossier.id));
+    if (shelf.items.length > 1) showFolder(true);
+    else requestAnimationFrame(() => field.current?.focus());
   }
 
   return (
@@ -102,8 +137,23 @@ export function DossierBuilder() {
         )}
       </div>
 
-      {saved ? (
-        <Folder dossier={saved} onToggle={toggle} />
+      {shelf.items.length > 1 && (
+        <DossierList
+          dossiers={shelf.items}
+          openId={shelf.openId}
+          onOpen={(id) => {
+            change((s) => openDossier(s, id));
+            showFolder(true);
+          }}
+        />
+      )}
+
+      {open ? (
+        <Folder
+          dossier={open}
+          onToggle={(piece) => change((s) => togglePiece(s, open.id, piece))}
+          onDelete={() => setToDelete(open)}
+        />
       ) : (
         <p className="mt-8 max-w-[60ch] text-gris">
           Vous obtiendrez la liste des pièces à réunir et les étapes à suivre, tirées des
@@ -111,25 +161,79 @@ export function DossierBuilder() {
           appareil.
         </p>
       )}
+
+      {toDelete && (
+        <ConfirmDialog
+          title={`Supprimer « ${toDelete.journey.title} » ?`}
+          detail="La liste des pièces et vos coches seront effacées de cet appareil."
+          confirmLabel="Supprimer le dossier"
+          onConfirm={() => remove(toDelete)}
+          onClose={() => setToDelete(null)}
+        />
+      )}
     </>
   );
 }
 
-function Folder({
-  dossier: { journey, gathered },
-  onToggle,
+function DossierList({
+  dossiers,
+  openId,
+  onOpen,
 }: {
-  dossier: SavedDossier;
-  onToggle: (piece: string) => void;
+  dossiers: Dossier[];
+  openId: string | null;
+  onOpen: (id: string) => void;
 }) {
-  const total = journey.requiredDocuments.length;
-  const done = journey.requiredDocuments.filter((p) => gathered.includes(p)).length;
+  return (
+    <nav aria-labelledby="mes-dossiers" className="mt-8">
+      <h2 id="mes-dossiers" className="font-semibold">
+        Mes dossiers
+      </h2>
+      <ul className="mt-2 divide-y divide-trait border-y border-trait">
+        {dossiers.map((d) => {
+          const active = d.id === openId;
+          return (
+            <li key={d.id}>
+              <button
+                type="button"
+                aria-current={active ? "true" : undefined}
+                onClick={() => onOpen(d.id)}
+                className={`flex min-h-12 w-full flex-wrap items-baseline justify-between gap-x-6 border-s-4 px-3 py-2.5 text-start hover:bg-feuille ${
+                  active ? "border-chemise-pli bg-feuille" : "border-transparent"
+                }`}
+              >
+                <span
+                  dir="auto"
+                  className={`min-w-0 [overflow-wrap:anywhere] ${active ? "font-medium" : "text-cachet"}`}
+                >
+                  {d.journey.title}
+                </span>
+                <span className="text-sm text-gris">{progressLabel(d)}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
+function Folder({
+  dossier,
+  onToggle,
+  onDelete,
+}: {
+  dossier: Dossier;
+  onToggle: (piece: string) => void;
+  onDelete: () => void;
+}) {
+  const { journey, gathered } = dossier;
   const dir = isArabic(journey.title) ? "rtl" : "ltr";
 
   return (
-    <section aria-labelledby="dossier-titre" dir={dir} className="mt-10">
+    <section aria-labelledby={TITLE_ID} dir={dir} className="mt-8 scroll-mt-4">
       <div className="w-fit max-w-[85%] rounded-t-lg bg-chemise px-5 pt-4 text-sur-chemise">
-        <h2 id="dossier-titre" className="text-xl font-semibold leading-snug">
+        <h2 id={TITLE_ID} tabIndex={-1} className="text-xl font-semibold leading-snug">
           {journey.title}
         </h2>
         <p className="text-sm">{journey.organization}</p>
@@ -138,12 +242,10 @@ function Folder({
         <div className="grid bg-feuille md:grid-cols-2">
           <div className="p-5 md:p-7">
             <h3 className="text-lg font-semibold">Pièces à réunir</h3>
-            {total > 0 ? (
+            {journey.requiredDocuments.length > 0 ? (
               <>
                 <p role="status" className="text-sm text-gris" dir="ltr">
-                  {done === total
-                    ? "Toutes les pièces sont réunies."
-                    : `${plural(done, "pièce réunie", "pièces réunies")} sur ${total}`}
+                  {progressLabel(dossier)}
                 </p>
                 <ul className="mt-3 divide-y divide-trait border-y border-trait">
                   {journey.requiredDocuments.map((piece) => {
@@ -221,6 +323,14 @@ function Folder({
         </div>
       </div>
       {journey.summary && <p className="mt-4 max-w-[65ch] text-gris">{journey.summary}</p>}
+      <button
+        type="button"
+        onClick={onDelete}
+        dir="ltr"
+        className="mt-2 min-h-11 text-alerte underline underline-offset-4"
+      >
+        Supprimer ce dossier
+      </button>
     </section>
   );
 }

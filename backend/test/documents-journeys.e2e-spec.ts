@@ -67,6 +67,43 @@ describe('Dossier et document (e2e)', () => {
     });
   });
 
+  describe('fichier impossible a lire', () => {
+    const explainFile = (content: Buffer, contentType: string) =>
+      request(t.http)
+        .post('/api/v1/documents/explain-file')
+        .field('targetLang', 'fr')
+        .attach('file', content, { filename: 'a', contentType });
+
+    it.each([
+      ['vide', Buffer.from('  \n '), 'text/plain'],
+      [
+        'sans texte visible',
+        Buffer.from('<html><body><script>var a = 1;</script></body></html>'),
+        'text/html',
+      ],
+    ])("n'invente pas l'explication d'un fichier %s", async (_, file, type) => {
+      const res = await explainFile(file, type).expect(400);
+      expect(res.body.message).toContain('texte lisible');
+      expect(t.llm.calls).toHaveLength(0);
+    });
+
+    it('signale un PDF abime au lieu de tomber en panne', async () => {
+      const res = await explainFile(
+        Buffer.from('%PDF-1.4 abime'),
+        'application/pdf',
+      ).expect(400);
+      expect(res.body.message).toContain('PDF');
+    });
+
+    it('refuse un fichier trop lourd des la reception', async () => {
+      const res = await explainFile(
+        Buffer.alloc(9 * 1024 * 1024, 65),
+        'text/plain',
+      ).expect(413);
+      expect(res.body.message).toContain('8 Mo');
+    });
+  });
+
   it('ne garde pour un dossier que les sources au-dessus du seuil', async () => {
     await t.indexDocument('Acte', TEXT, 0.2);
     const res = await request(t.http)

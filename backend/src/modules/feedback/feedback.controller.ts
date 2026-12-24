@@ -8,7 +8,7 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { inspectAndSanitizePii } from '../../common/security/pii-sanitizer.util';
 import {
-  requireSessionId,
+  requireSession,
   SESSION_HEADER,
 } from '../../common/security/session-id.util';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -28,7 +28,7 @@ export class FeedbackController {
     const message = await this.prisma.message.findFirst({
       where: {
         id: dto.messageId,
-        conversation: { sessionId: requireSessionId(sessionHeader) },
+        conversation: { session: requireSession(sessionHeader) },
       },
       select: { id: true },
     });
