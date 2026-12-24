@@ -1,8 +1,7 @@
 import { NestFactory } from '@nestjs/core';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
-import { configureHttp } from './app.setup';
+import { configureDocs, configureHttp } from './app.setup';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -15,21 +14,7 @@ async function bootstrap() {
   });
 
   configureHttp(app);
-
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('DarijaConnect API')
-    .setDescription(
-      "API REST d'orientation citoyenne multilingue (Darija, Arabizi, Arabe, Francais) avec pipeline RAG verifie.",
-    )
-    .setVersion('1.0.0')
-    .addApiKey(
-      { type: 'apiKey', name: 'x-admin-api-key', in: 'header' },
-      'admin-key',
-    )
-    .build();
-
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('api/docs', app, document);
+  configureDocs(app);
 
   const port = Number(process.env.BACKEND_PORT ?? 4000);
   await app.listen(port);

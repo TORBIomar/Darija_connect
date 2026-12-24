@@ -60,7 +60,7 @@ npm install
 npm run dev
 ```
 
-La documentation Swagger est disponible sur http://localhost:4000/api/docs.
+La documentation Swagger est disponible sur http://localhost:4000/api/docs. Elle n’existe que si `NODE_ENV=development` : mettez `NODE_ENV=production` sur un serveur public.
 
 ## Ajouter des sources
 
