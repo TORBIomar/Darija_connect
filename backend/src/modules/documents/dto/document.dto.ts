@@ -8,6 +8,7 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { CleanText } from '../../../common/security/clean-text.util';
 
 export class IngestFileMetaDto {
   @ApiProperty()
@@ -15,6 +16,7 @@ export class IngestFileMetaDto {
   sourceId!: string;
 
   @ApiProperty()
+  @CleanText()
   @IsString()
   @MinLength(3)
   @MaxLength(200)
@@ -33,6 +35,7 @@ export class IngestFileMetaDto {
 
 export class IngestTextDto extends IngestFileMetaDto {
   @ApiProperty({ description: 'Contenu textuel ou HTML officiel verifie' })
+  @CleanText()
   @IsString()
   @MinLength(50)
   @MaxLength(100000)
@@ -62,6 +65,7 @@ export class ExplainFileDto {
 
   @ApiPropertyOptional({ description: 'Question specifique sur le document' })
   @IsOptional()
+  @CleanText()
   @IsString()
   @MaxLength(500)
   question?: string;
@@ -69,6 +73,7 @@ export class ExplainFileDto {
 
 export class ExplainTextDto extends ExplainFileDto {
   @ApiProperty({ description: 'Texte du document administratif public a expliquer' })
+  @CleanText()
   @IsString()
   @MinLength(MIN_EXPLAIN_LENGTH)
   @MaxLength(30000)

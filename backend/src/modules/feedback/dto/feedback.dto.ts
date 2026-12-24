@@ -9,6 +9,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { CleanText } from '../../../common/security/clean-text.util';
 
 export class CreateFeedbackDto {
   @ApiProperty()
@@ -27,6 +28,7 @@ export class CreateFeedbackDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @CleanText()
   @IsString()
   @MaxLength(500)
   comment?: string;
