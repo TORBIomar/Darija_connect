@@ -1,49 +1,156 @@
 @import "tailwindcss";
 
 :root {
-  --fond: #eef3f1;
-  --panneau: #ffffff;
-  --encre: #14302b;
-  --gris: #62756f;
-  --accent: #0f766e;
-  --doux: #d9ece7;
-  --ligne: #dbe5e2;
-  --background: var(--fond);
-  --foreground: var(--encre);
+  --papier: #e7ecf2;
+  --feuille: #ffffff;
+  --encre: #17203a;
+  --gris: #54607a;
+  --trait: #c6cfdb;
+  --contour: #7c879c;
+  --cachet: #2b3d9b;
+  --cachet-fort: #1f2d78;
+  --sur-cachet: #ffffff;
+  --chemise: #f2c4cd;
+  --chemise-pli: #dd9dab;
+  --sur-chemise: #4a1523;
+  --alerte: #a02334;
+  --alerte-fond: #fbeaec;
+  color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
+    --papier: #131a2b;
+    --feuille: #1c2540;
+    --encre: #e8ecf6;
+    --gris: #a9b4cb;
+    --trait: #35405f;
+    --contour: #7482a6;
+    --cachet: #a9b8ff;
+    --cachet-fort: #c6d0ff;
+    --sur-cachet: #131a2b;
+    --chemise: #6b3241;
+    --chemise-pli: #8a4657;
+    --sur-chemise: #fde6ea;
+    --alerte: #ffb0ba;
+    --alerte-fond: #40212b;
     color-scheme: dark;
-    --fond: #0f1c1a;
-    --panneau: #162825;
-    --encre: #e6f1ee;
-    --gris: #94aba5;
-    --accent: #2a9d8f;
-    --doux: #1f3d37;
-    --ligne: #28423d;
   }
 }
 
 @theme inline {
-  --color-background: var(--fond);
-  --color-foreground: var(--encre);
-  --font-sans: var(--font-figtree), var(--font-arabic), system-ui, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --color-papier: var(--papier);
+  --color-feuille: var(--feuille);
+  --color-encre: var(--encre);
+  --color-gris: var(--gris);
+  --color-trait: var(--trait);
+  --color-contour: var(--contour);
+  --color-cachet: var(--cachet);
+  --color-cachet-fort: var(--cachet-fort);
+  --color-sur-cachet: var(--sur-cachet);
+  --color-chemise: var(--chemise);
+  --color-chemise-pli: var(--chemise-pli);
+  --color-sur-chemise: var(--sur-chemise);
+  --color-alerte: var(--alerte);
+  --color-alerte-fond: var(--alerte-fond);
+  --font-sans: var(--font-readex), system-ui, sans-serif;
 }
 
-* {
-  box-sizing: border-box;
+@layer base {
+  body {
+    background: var(--papier);
+    color: var(--encre);
+    font-family: var(--font-readex), system-ui, sans-serif;
+    font-weight: 350;
+    line-height: 1.6;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  button,
+  select,
+  summary,
+  label:has(input[type="checkbox"], input[type="radio"]) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--cachet);
+    outline-offset: 2px;
+  }
+
+  dialog::backdrop {
+    background: rgb(15 20 40 / 0.55);
+  }
 }
 
-body {
-  margin: 0;
-  background: var(--fond);
-  color: var(--encre);
-  font-family: var(--font-figtree), var(--font-arabic), system-ui, sans-serif;
+@layer components {
+  .bouton,
+  .bouton-discret {
+    display: inline-flex;
+    min-height: 2.75rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    padding-inline: 1.125rem;
+    font-weight: 500;
+  }
+
+  .bouton {
+    background: var(--cachet);
+    color: var(--sur-cachet);
+  }
+  .bouton:hover {
+    background: var(--cachet-fort);
+  }
+
+  .bouton-discret {
+    border: 1px solid var(--contour);
+    background: var(--feuille);
+    color: var(--encre);
+  }
+  .bouton-discret:hover {
+    border-color: var(--cachet);
+    color: var(--cachet);
+  }
+
+  .champ {
+    width: 100%;
+    min-height: 2.75rem;
+    border: 1px solid var(--contour);
+    border-radius: 4px;
+    background: var(--feuille);
+    padding: 0.5rem 0.75rem;
+    font-size: 1rem;
+  }
+  .champ[aria-invalid="true"] {
+    border-color: var(--alerte);
+  }
+
+  .lien {
+    color: var(--cachet);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .lien:hover {
+    color: var(--cachet-fort);
+    text-decoration-thickness: 2px;
+  }
+
+  /* L'axe HEXP de Readex Pro étire les lettres arabes, comme la kashida des en-têtes. */
+  .titre-arabe {
+    font-variation-settings: "HEXP" 70;
+  }
 }
 
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+    animation: none !important;
+    transition: none !important;
+  }
 }

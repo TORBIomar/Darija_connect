@@ -1,0 +1,224 @@
+import { ServiceUnavailableException } from '@nestjs/common';
+import request from 'supertest';
+import { randomUUID } from 'node:crypto';
+import { startApp, type TestApp } from './support/app';
+
+const RESIDENCE =
+  'Le certificat de résidence est délivré par l’autorité locale du lieu de résidence.';
+const QUESTION = 'Comment obtenir un certificat de résidence ?';
+
+describe('Conversations (e2e)', () => {
+  let t: TestApp;
+
+  beforeAll(async () => {
+    t = await startApp();
+  });
+  beforeEach(() => t.reset());
+  afterAll(() => t.app.close());
+
+  async function newConversation() {
+    const { body } = await request(t.http)
+      .post('/api/v1/conversations')
+      .send({})
+      .expect(201);
+    return body as { id: string; sessionId: string };
+  }
+
+  function ask(id: string, sessionId: string, body: object) {
+    return request(t.http)
+      .post(`/api/v1/conversations/${id}/messages`)
+      .set('x-session-id', sessionId)
+      .send(body);
+  }
+
+  describe('acces par session', () => {
+    it('le proprietaire lit, liste et supprime sa conversation', async () => {
+      const { id, sessionId } = await newConversation();
+      await request(t.http)
+        .get(`/api/v1/conversations/${id}`)
+        .set('x-session-id', sessionId)
+        .expect(200);
+      const list = await request(t.http)
+        .get('/api/v1/conversations')
+        .set('x-session-id', sessionId)
+        .expect(200);
+      expect(list.body.map((c: { id: string }) => c.id)).toEqual([id]);
+      await request(t.http)
+        .delete(`/api/v1/conversations/${id}`)
+        .set('x-session-id', sessionId)
+        .expect(200);
+      expect(await t.prisma.conversation.count()).toBe(0);
+    });
+
+    it.each([
+      ['une autre session', () => randomUUID()],
+      ['un identifiant malforme', () => 'pas-un-uuid'],
+      ['aucune session', () => undefined],
+    ])('refuse la lecture et la suppression avec %s', async (_, session) => {
+      const { id } = await newConversation();
+      const headers = session() ? { 'x-session-id': session()! } : {};
+      await request(t.http)
+        .get(`/api/v1/conversations/${id}`)
+        .set(headers)
+        .expect(404);
+      await request(t.http)
+        .delete(`/api/v1/conversations/${id}`)
+        .set(headers)
+        .expect(404);
+      expect(await t.prisma.conversation.count()).toBe(1);
+    });
+
+    it("refuse d'ecrire dans la conversation d'une autre session", async () => {
+      const { id } = await newConversation();
+      await ask(id, randomUUID(), { content: QUESTION }).expect(404);
+      expect(await t.prisma.message.count()).toBe(0);
+    });
+
+    it("n'accepte plus l'identifiant de session dans l'URL", async () => {
+      const { sessionId } = await newConversation();
+      const res = await request(t.http)
+        .get('/api/v1/conversations')
+        .query({ sessionId })
+        .expect(200);
+      expect(res.body).toEqual([]);
+    });
+
+    it('reserve les avis au proprietaire de la conversation', async () => {
+      const { id, sessionId } = await newConversation();
+      const message = await t.prisma.message.create({
+        data: { conversationId: id, role: 'ASSISTANT', content: 'ok' },
+      });
+      const avis = { messageId: message.id, rating: 5, helpful: true };
+      await request(t.http)
+        .post('/api/v1/feedback')
+        .set('x-session-id', randomUUID())
+        .send(avis)
+        .expect(404);
+      await request(t.http)
+        .post('/api/v1/feedback')
+        .set('x-session-id', sessionId)
+        .send({ ...avis, comment: 'Appelez-moi au 0612345678' })
+        .expect(201);
+      const saved = await t.prisma.feedback.findFirstOrThrow();
+      expect(saved.comment).toBe('Appelez-moi au [TELEPHONE_MASQUE]');
+    });
+  });
+
+  describe('seuil de pertinence', () => {
+    it('ecarte un passage premier dans les deux recherches mais trop eloigne', async () => {
+      await t.indexDocument('Hors sujet', RESIDENCE, 0.2);
+      const { id, sessionId } = await newConversation();
+      const res = await ask(id, sessionId, { content: QUESTION }).expect(201);
+      expect(res.body.status).toBe('INSUFFICIENT_SOURCES');
+      expect(t.llm.calls).toHaveLength(0);
+    });
+
+    it('ne transmet au modele que les passages au-dessus du seuil', async () => {
+      await t.indexDocument('Fiche valable', RESIDENCE, 0.8);
+      await t.indexDocument('Fiche faible', `${RESIDENCE} Annexe.`, 0.2);
+      const { id, sessionId } = await newConversation();
+      const res = await ask(id, sessionId, { content: QUESTION }).expect(201);
+      expect(res.body.status).toBe('ANSWERED');
+      expect(res.body.citations).toHaveLength(1);
+      expect(res.body.citations[0].documentTitle).toBe('Fiche valable');
+      expect(res.body.citations[0].similarityScore).toBeCloseTo(0.8, 3);
+      expect(t.llm.calls[0].messages.at(-1)!.content).not.toContain(
+        'Fiche faible',
+      );
+    });
+  });
+
+  it('transmet au modele les derniers messages, dans leur ordre', async () => {
+    await t.indexDocument('Fiche', RESIDENCE, 0.8);
+    const { id, sessionId } = await newConversation();
+    const start = Date.now() - 60_000;
+    await t.prisma.message.createMany({
+      data: Array.from({ length: 14 }, (_, i) => ({
+        conversationId: id,
+        role: i % 2 === 0 ? ('USER' as const) : ('ASSISTANT' as const),
+        content: `message ${i + 1}`,
+        createdAt: new Date(start + i * 1000),
+      })),
+    });
+    await ask(id, sessionId, { content: QUESTION }).expect(201);
+    const history = t.llm.calls[0].messages.slice(1, -1).map((m) => m.content);
+    expect(history).toEqual(
+      [9, 10, 11, 12, 13, 14].map((n) => `message ${n}`),
+    );
+  });
+
+  it("n'enregistre la question qu'une fois quand un nouvel essai suit une panne", async () => {
+    await t.indexDocument('Fiche', RESIDENCE, 0.8);
+    const { id, sessionId } = await newConversation();
+    const generate = jest
+      .spyOn(t.llm, 'generate')
+      .mockRejectedValueOnce(new ServiceUnavailableException('panne'));
+    await ask(id, sessionId, { content: QUESTION }).expect(503);
+    expect(await t.prisma.message.count()).toBe(0);
+    generate.mockRestore();
+
+    await ask(id, sessionId, { content: QUESTION }).expect(201);
+    const { body } = await request(t.http)
+      .get(`/api/v1/conversations/${id}`)
+      .set('x-session-id', sessionId)
+      .expect(200);
+    expect(body.title).toBe(QUESTION);
+    expect(body.messages.map((m: { role: string }) => m.role)).toEqual([
+      'USER',
+      'ASSISTANT',
+    ]);
+  });
+
+  describe('langue forcee', () => {
+    it("renvoie l'arabe et la droite-a-gauche pour une question en francais", async () => {
+      await t.indexDocument('Fiche', RESIDENCE, 0.8);
+      t.llm.reply = {
+        status: 'ANSWERED',
+        answer: 'تسلم شهادة السكنى من طرف السلطة المحلية.',
+        citedLabels: ['S1'],
+      };
+      const { id, sessionId } = await newConversation();
+      const res = await ask(id, sessionId, {
+        content: QUESTION,
+        preferredLang: 'ar',
+      }).expect(201);
+      expect(res.body).toMatchObject({ detectedLang: 'ar', direction: 'rtl' });
+
+      const detail = await request(t.http)
+        .get(`/api/v1/conversations/${id}`)
+        .set('x-session-id', sessionId)
+        .expect(200);
+      expect(
+        detail.body.messages.map((m: { direction: string }) => m.direction),
+      ).toEqual(['ltr', 'rtl']);
+    });
+
+    it('traite « auto » comme une absence de choix', async () => {
+      const { id, sessionId } = await newConversation();
+      const res = await ask(id, sessionId, {
+        content: 'شنو هو الطقس غدا؟',
+        preferredLang: 'auto',
+      }).expect(201);
+      expect(res.body).toMatchObject({
+        status: 'OUT_OF_SCOPE',
+        detectedLang: 'darija_ar',
+        direction: 'rtl',
+      });
+      expect(res.body.answer).toMatch(/[\u0600-\u06FF]/);
+    });
+
+    it("avertit en arabe d'une donnee personnelle quand l'arabe est force", async () => {
+      const { id, sessionId } = await newConversation();
+      const res = await ask(id, sessionId, {
+        content: 'Ma CIN est AB123456',
+        preferredLang: 'ar',
+      }).expect(201);
+      expect(res.body).toMatchObject({
+        status: 'PII_WARNING',
+        detectedLang: 'ar',
+        direction: 'rtl',
+      });
+      expect(await t.prisma.message.count()).toBe(0);
+    });
+  });
+});

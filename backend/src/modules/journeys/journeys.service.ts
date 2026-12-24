@@ -1,10 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { inspectAndSanitizePii } from '../../common/security/pii-sanitizer.util';
 import {
   escapeXmlAttribute,
   escapeXmlContent,
 } from '../../common/security/prompt-injection.util';
 import { DarijaProcessorService } from '../language-processing/darija-processor.service';
+import { resolveLanguage } from '../language-processing/response-language';
 import { RagPipelineService } from '../rag/rag-pipeline.service';
 import {
   LLM_PROVIDER,
@@ -14,25 +15,24 @@ import {
 @Injectable()
 export class JourneysService {
   constructor(
-    private readonly config: ConfigService,
     private readonly darija: DarijaProcessorService,
     private readonly rag: RagPipelineService,
     @Inject(LLM_PROVIDER) private readonly llm: LlmProvider,
   ) {}
 
   async generate(query: string, targetLang?: string) {
-    const analysis = this.darija.analyze(query);
-    const chunks = await this.rag.retrieveRelevantChunks(analysis);
-    const minSim = Number(this.config.get<string>('RAG_MIN_SIMILARITY') ?? 0.35);
-
-    if (chunks.length === 0 || (chunks[0]?.score ?? 0) < minSim) {
+    const pii = inspectAndSanitizePii(query);
+    if (pii.hasSensitiveData) {
       return {
-        status: 'INSUFFICIENT_SOURCES',
-        message:
-          'Aucune source officielle suffisante dans le corpus pour generer un parcours fiable.',
+        status: 'PII_WARNING',
+        message: `Données personnelles détectées (${pii.detectedTypes.join(', ')}). La demande n'a pas été transmise. Indiquez seulement le nom de la démarche.`,
         journey: null,
       };
     }
+
+    const analysis = this.darija.analyze(query);
+    const chunks = await this.rag.retrieveRelevantChunks(analysis);
+    if (chunks.length === 0) return this.insufficientSources();
 
     const context = chunks
       .map(
@@ -41,7 +41,7 @@ export class JourneysService {
       )
       .join('\n\n');
 
-    const lang = targetLang && targetLang !== 'auto' ? targetLang : analysis.detectedLang;
+    const lang = resolveLanguage(analysis.detectedLang, targetLang);
 
     const raw = await this.llm.generate({
       jsonMode: true,
@@ -72,6 +72,14 @@ export class JourneysService {
       citedLabels?: string[];
     };
 
+    const requiredDocuments = Array.isArray(parsed.requiredDocuments)
+      ? parsed.requiredDocuments
+      : [];
+    const steps = Array.isArray(parsed.steps) ? parsed.steps : [];
+    if (requiredDocuments.length === 0 && steps.length === 0) {
+      return this.insufficientSources();
+    }
+
     const allowedUrls = new Map<string, { label: string; url: string }>();
     for (const c of chunks) {
       allowedUrls.set(c.officialUrl, { label: c.organization, url: c.officialUrl });
@@ -84,12 +92,19 @@ export class JourneysService {
         organization: parsed.organization ?? chunks[0].organization,
         summary: parsed.summary ?? '',
         conditions: Array.isArray(parsed.conditions) ? parsed.conditions : [],
-        requiredDocuments: Array.isArray(parsed.requiredDocuments)
-          ? parsed.requiredDocuments
-          : [],
-        steps: Array.isArray(parsed.steps) ? parsed.steps : [],
+        requiredDocuments,
+        steps,
         officialLinks: Array.from(allowedUrls.values()),
       },
+    };
+  }
+
+  private insufficientSources() {
+    return {
+      status: 'INSUFFICIENT_SOURCES',
+      message:
+        'Aucune source officielle indexée ne décrit assez précisément cette démarche.',
+      journey: null,
     };
   }
 }

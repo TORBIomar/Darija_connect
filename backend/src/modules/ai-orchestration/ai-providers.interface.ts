@@ -31,6 +31,9 @@ export interface RankedChunk {
   collectedAt: Date;
   sourceUpdatedAt: Date | null;
   content: string;
+  /** Similarite cosinus seule : c'est elle que le seuil de pertinence compare. */
+  similarity: number;
+  /** Score de classement (cosinus, plein texte et bonus) : sert a trier. */
   score: number;
 }
 
