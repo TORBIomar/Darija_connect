@@ -6,9 +6,10 @@ Assistant d’orientation sur les démarches administratives marocaines, en dari
 
 ## Fonctionnalités
 
-- Questions-réponses avec citations vérifiées
-- Explication d’un document administratif (texte, PDF, HTML, TXT)
-- Génération d’une checklist de démarche
+- Questions-réponses avec les sources officielles affichées à côté de la réponse
+- Préparation d’un dossier : pièces à cocher, conditions, étapes et liens officiels
+- Explication d’un document administratif (texte collé, PDF, HTML, TXT)
+- Historique des discussions par navigateur, sans compte, et avis sur les réponses
 - Gestion des sources et des documents (API protégée par clé)
 - Filtrage des données personnelles et détection d’injections de prompt
 
@@ -46,6 +47,7 @@ cd backend
 npm install
 npx prisma migrate deploy
 npx prisma generate
+npm run seed        # ajoute les portails officiels, sans contenu
 npm run start:dev
 ```
 
@@ -62,7 +64,7 @@ La documentation Swagger est disponible sur http://localhost:4000/api/docs.
 
 ## Ajouter des sources
 
-La base est vide au départ. Seuls les documents indexés d’une source `verified: true` sont utilisés.
+`npm run seed` ajoute quelques portails officiels. Il peut être relancé : il n’écrase pas vos modifications. Il n’ajoute aucun document, donc l’assistant ne répond à rien tant que vous n’en importez pas, depuis la page `/admin` ou par l’API. Seuls les documents indexés d’une source `verified: true` sont utilisés.
 
 ```bash
 export ADMIN_API_KEY="votre-clé"
@@ -86,7 +88,7 @@ Domaines acceptés : `etat_civil`, `documents_courants`, `orientation`.
 | `LLM_BASE_URL`, `LLM_MODEL` | Modèle de génération | OpenAI, `gpt-4o-mini` |
 | `EMBEDDING_MODEL` | Modèle d’embeddings | `text-embedding-3-small` |
 | `EMBEDDING_DIMENSION` | Taille des vecteurs | `1536` |
-| `RAG_MIN_SIMILARITY` | Seuil de pertinence | `0.35` |
+| `RAG_MIN_SIMILARITY` | Similarité cosinus minimale d’un passage | `0.35` |
 | `RAG_TOP_K`, `RAG_RERANK_TOP_N` | Passages récupérés puis gardés | `8`, `5` |
 
 Changer la dimension des embeddings demande aussi de modifier le schéma Prisma et les migrations (`vector(1536)`).
@@ -97,12 +99,21 @@ Depuis `backend/` :
 
 ```bash
 npm test
-npm run test:e2e
+npm run test:e2e   # vraies requêtes SQL sur un PostgreSQL embarqué, sans Docker
 npm run lint
 ```
 
+Depuis `frontend/` :
+
+```bash
+npm test
+npm run lint
+```
+
+Les tests remplacent le modèle de langage et les embeddings : ils ne mesurent pas la qualité des réponses.
+
 ## Limites connues
 
-- Les conversations sont accessibles à quiconque connaît leur identifiant : ne pas déployer publiquement en l’état.
-- Le seuil de pertinence ne filtre pas correctement les résultats présents dans les deux recherches.
+- L’accès à une discussion repose sur un identifiant de session gardé dans le navigateur, sans compte. Il n’expire pas encore côté serveur : ne pas déployer publiquement en l’état.
+- Le seuil de pertinence dépend du modèle d’embeddings : vérifiez-le si vous en changez.
 - La détection des données personnelles repose sur des expressions régulières et peut en manquer.
