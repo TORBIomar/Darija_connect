@@ -37,10 +37,36 @@ describe('Dossier et document (e2e)', () => {
     expect(t.llm.calls).toHaveLength(0);
   });
 
+  it('ne repond a une question que si elle a ete posee', async () => {
+    t.llm.reply = {
+      summary: 's',
+      simpleExplanation: 'e',
+      glossary: [],
+      answerToQuestion: 'Une copie.',
+    };
+    const explain = async (question?: string) => {
+      const res = await request(t.http)
+        .post('/api/v1/documents/explain')
+        .send({ content: TEXT, question })
+        .expect(201);
+      const prompt = t.llm.calls.at(-1)!.messages[0].content;
+      return [res.body.answerToQuestion, prompt.includes('answerToQuestion')];
+    };
+    expect(await explain('Que dois-je apporter ?')).toEqual([
+      'Une copie.',
+      true,
+    ]);
+    expect(await explain()).toEqual([undefined, false]);
+    expect(await explain('   ')).toEqual([undefined, false]);
+  });
+
   it('ne transmet pas une question contenant un numero de telephone', async () => {
     const res = await request(t.http)
       .post('/api/v1/documents/explain')
-      .send({ content: TEXT, question: 'Mon numéro est 0612345678, et après ?' })
+      .send({
+        content: TEXT,
+        question: 'Mon numéro est 0612345678, et après ?',
+      })
       .expect(201);
     expect(res.body.status).toBe('PII_WARNING');
     expect(t.llm.calls).toHaveLength(0);
