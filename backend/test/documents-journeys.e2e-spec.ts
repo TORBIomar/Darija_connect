@@ -111,6 +111,7 @@ describe('Dossier et document (e2e)', () => {
       .send({ query: 'acte de naissance' })
       .expect(201);
     expect(res.body.status).toBe('INSUFFICIENT_SOURCES');
+    expect(res.body.message).toMatch(/\nhttps:\/\/www\.[a-z]+\.ma$/);
     expect(t.llm.calls).toHaveLength(0);
   });
 });

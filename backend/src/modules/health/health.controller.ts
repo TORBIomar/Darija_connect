@@ -25,9 +25,9 @@ export class HealthController {
     const llmUrl = this.config.get<string>('LLM_BASE_URL') ?? '';
     const llmModel = this.config.get<string>('LLM_MODEL') ?? '';
     const llmKey = this.config.get<string>('LLM_API_KEY') ?? '';
-    const embUrl = this.config.get<string>('EMBEDDING_BASE_URL') ?? llmUrl;
+    const embUrl = this.config.get<string>('EMBEDDING_BASE_URL') || llmUrl;
     const embModel = this.config.get<string>('EMBEDDING_MODEL') ?? '';
-    const embKey = this.config.get<string>('EMBEDDING_API_KEY') ?? llmKey;
+    const embKey = this.config.get<string>('EMBEDDING_API_KEY') || llmKey;
     const isLocalUrl = (u: string) =>
       u.includes('localhost') ||
       u.includes('127.0.0.1') ||

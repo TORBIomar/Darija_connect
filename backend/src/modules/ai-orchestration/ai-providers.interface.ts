@@ -5,7 +5,6 @@ export interface ChatMessage {
 
 export interface LlmGenerateOptions {
   messages: ChatMessage[];
-  temperature?: number;
   jsonMode?: boolean;
   maxTokens?: number;
 }

@@ -12,7 +12,8 @@ interface SystemMessages {
   unclear: string;
   /** Un papier est demande, sans dire lequel. */
   whichDocument: string;
-  insufficientSources: string;
+  /** L'adresse est seule sur sa ligne : elle se lit aussi dans un texte arabe. */
+  insufficientSources: (site: string) => string;
   outOfScope: string;
   injection: string;
   personalData: (types: string) => string;
@@ -25,8 +26,8 @@ export const SYSTEM_MESSAGES: Record<ReplyLanguage, SystemMessages> = {
     unclear:
       "Je n'ai rien trouvé pour ce message. Quelle démarche voulez-vous préparer ? Voici deux exemples.",
     whichDocument: 'De quel document avez-vous besoin ? Voici deux exemples.',
-    insufficientSources:
-      "Je n'ai pas trouvé de source officielle qui réponde assez directement à votre question, et je préfère ne pas inventer une procédure. Consultez le portail officiel compétent ou reformulez votre question.",
+    insufficientSources: (site) =>
+      `Je n'ai pas encore de document officiel qui réponde à cette question, et je préfère ne pas inventer une procédure. Vous trouverez l'information sur le site officiel :\n${site}`,
     outOfScope:
       'Je réponds uniquement aux questions sur les démarches administratives marocaines. Celle-ci sort de mon périmètre.',
     injection:
@@ -42,8 +43,8 @@ export const SYSTEM_MESSAGES: Record<ReplyLanguage, SystemMessages> = {
     unclear:
       'لم أجد شيئا لهذه الرسالة. ما هي المسطرة التي تريد القيام بها؟ إليك مثالين.',
     whichDocument: 'ما هي الوثيقة التي تحتاجها بالضبط؟ إليك مثالين.',
-    insufficientSources:
-      'لم أجد مصدرا رسميا يجيب بدقة عن سؤالك، ولا أريد أن أخترع معلومة. راجع البوابة الرسمية المختصة أو أعد صياغة السؤال.',
+    insufficientSources: (site) =>
+      `لا أتوفر بعد على وثيقة رسمية تجيب عن هذا السؤال، ولا أريد أن أخترع معلومة. ستجد المعلومات في الموقع الرسمي:\n${site}`,
     outOfScope:
       'أجيب فقط عن الأسئلة المتعلقة بالمساطر الإدارية المغربية، وهذا السؤال خارج هذا الإطار.',
     injection:
@@ -56,8 +57,8 @@ export const SYSTEM_MESSAGES: Record<ReplyLanguage, SystemMessages> = {
     unclear:
       'ما لقيت والو لهاد الرسالة. شنو هي الوثيقة ولا المسطرة اللي بغيتي؟ هانا جوج أمثلة.',
     whichDocument: 'أشمن وثيقة بغيتي بالضبط؟ هانا جوج أمثلة.',
-    insufficientSources:
-      'ما لقيتش مصادر رسمية كافية فقاعدة المعرفة باش نجاوبك بدقة وما بغيتش نخترع معلومة. عافاك تأكد مباشرة من البوابة الرسمية المختصة أو عاود صغ السؤال.',
+    insufficientSources: (site) =>
+      `باقي ما عنديش وثيقة رسمية كتجاوب على هاد السؤال، وما بغيتش نخترع ليك شي معلومة. غادي تلقا المعلومات فالموقع الرسمي:\n${site}`,
     outOfScope:
       'أنا مساعد مخصص غير للمعلومات والتوجيه حول المساطر الإدارية المغربية العمومية. ما نقدرش نجاوب على مواضيع خارج هاد الإطار.',
     injection:
@@ -70,8 +71,8 @@ export const SYSTEM_MESSAGES: Record<ReplyLanguage, SystemMessages> = {
     unclear:
       'Ma l9it walo l had lmessage. Achmen wra9 wla démarche bghiti? Hana jouj d les exemples.',
     whichDocument: 'Achmen wra9 bghiti b dabt? Hana jouj d les exemples.',
-    insufficientSources:
-      "Ma l9itch chi masdar rasmi kafi bach njawbek b di99a, w ma bghitch nkhtare3 chi ma3louma. 3afak t2akked mn lbawaba rrasmiya, wla 3awed kteb sou2al b tari9a khra.",
+    insufficientSources: (site) =>
+      `Ba9i ma 3ndich chi wati9a rasmiya katjaweb 3la had sou2al, w ma bghitch nkhtare3 chi ma3louma. Ghadi tl9a lma3loumat f lmaw9i3 rrasmi:\n${site}`,
     outOfScope:
       "Kanjaweb ghir 3la les démarches administratives f lmaghrib. Had sou2al khrej 3la had lmawdou3.",
     injection:

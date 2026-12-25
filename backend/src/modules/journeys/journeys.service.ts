@@ -5,7 +5,10 @@ import {
   escapeXmlContent,
 } from '../../common/security/prompt-injection.util';
 import { DarijaProcessorService } from '../language-processing/darija-processor.service';
-import { resolveLanguage } from '../language-processing/response-language';
+import {
+  languageRule,
+  resolveLanguage,
+} from '../language-processing/response-language';
 import { RagPipelineService } from '../rag/rag-pipeline.service';
 import {
   LLM_PROVIDER,
@@ -32,7 +35,8 @@ export class JourneysService {
 
     const analysis = this.darija.analyze(query);
     const chunks = await this.rag.retrieveRelevantChunks(analysis);
-    if (chunks.length === 0) return this.insufficientSources();
+    if (chunks.length === 0)
+      return this.insufficientSources(analysis.officialSite);
 
     const context = chunks
       .map(
@@ -45,13 +49,12 @@ export class JourneysService {
 
     const raw = await this.llm.generate({
       jsonMode: true,
-      temperature: 0.1,
       messages: [
         {
           role: 'system',
           content: [
             'Genere un parcours administratif structure UNIQUEMENT a partir des balises <document>.',
-            `Langue : ${lang}. Ne cree aucune piece ni etape non mentionnee dans les sources.`,
+            `${languageRule(lang)} Ne cree aucune piece ni etape non mentionnee dans les sources.`,
             'Retourne uniquement du JSON : {"title":"...","organization":"...","summary":"...","conditions":["..."],"requiredDocuments":["..."],"steps":[{"id":"1","title":"...","detail":"..."}],"citedLabels":["S1"]}.',
           ].join('\n'),
         },
@@ -77,12 +80,15 @@ export class JourneysService {
       : [];
     const steps = Array.isArray(parsed.steps) ? parsed.steps : [];
     if (requiredDocuments.length === 0 && steps.length === 0) {
-      return this.insufficientSources();
+      return this.insufficientSources(analysis.officialSite);
     }
 
     const allowedUrls = new Map<string, { label: string; url: string }>();
     for (const c of chunks) {
-      allowedUrls.set(c.officialUrl, { label: c.organization, url: c.officialUrl });
+      allowedUrls.set(c.officialUrl, {
+        label: c.organization,
+        url: c.officialUrl,
+      });
     }
 
     return {
@@ -99,11 +105,10 @@ export class JourneysService {
     };
   }
 
-  private insufficientSources() {
+  private insufficientSources(officialSite: string) {
     return {
       status: 'INSUFFICIENT_SOURCES',
-      message:
-        'Aucune source officielle indexée ne décrit assez précisément cette démarche.',
+      message: `Aucune source officielle indexée ne décrit assez précisément cette démarche. Vous trouverez l'information sur le site officiel :\n${officialSite}`,
       journey: null,
     };
   }
