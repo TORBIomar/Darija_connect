@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { ThemeButton } from "./ThemeButton";
 
 const PAGES = [
   { href: "/", fr: "Question", ar: "سؤال" },
@@ -42,11 +43,14 @@ export function SiteHeader() {
         <Link href="/" className="flex items-center text-lg font-semibold">
           DarijaConnect
         </Link>
-        <nav aria-label="Navigation principale" className="flex">
-          <ul className="flex items-stretch gap-2">
-            <NavLinks itemClass="flex items-baseline gap-2 self-stretch border-b-[3px] px-3 pt-5" />
-          </ul>
-        </nav>
+        <div className="flex items-stretch gap-4">
+          <nav aria-label="Navigation principale" className="flex">
+            <ul className="flex items-stretch gap-2">
+              <NavLinks itemClass="flex items-baseline gap-2 self-stretch border-b-[3px] px-3 pt-5" />
+            </ul>
+          </nav>
+          <ThemeButton className="self-center" />
+        </div>
       </div>
     </header>
   );

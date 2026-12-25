@@ -1,41 +1,29 @@
 @import "tailwindcss";
 
 :root {
-  --papier: #e7ecf2;
-  --feuille: #ffffff;
-  --encre: #17203a;
-  --gris: #54607a;
-  --trait: #c6cfdb;
-  --contour: #7c879c;
-  --cachet: #2b3d9b;
-  --cachet-fort: #1f2d78;
-  --sur-cachet: #ffffff;
-  --chemise: #f2c4cd;
-  --chemise-pli: #dd9dab;
-  --sur-chemise: #4a1523;
-  --alerte: #a02334;
-  --alerte-fond: #fbeaec;
-  color-scheme: light;
+  color-scheme: light dark;
+  --papier: light-dark(#e7ecf2, #131a2b);
+  --feuille: light-dark(#ffffff, #1c2540);
+  --encre: light-dark(#17203a, #e8ecf6);
+  --gris: light-dark(#54607a, #a9b4cb);
+  --trait: light-dark(#c6cfdb, #35405f);
+  --contour: light-dark(#7c879c, #7482a6);
+  --cachet: light-dark(#2b3d9b, #a9b8ff);
+  --cachet-fort: light-dark(#1f2d78, #c6d0ff);
+  --sur-cachet: light-dark(#ffffff, #131a2b);
+  --chemise: light-dark(#f2c4cd, #6b3241);
+  --chemise-pli: light-dark(#dd9dab, #8a4657);
+  --sur-chemise: light-dark(#4a1523, #fde6ea);
+  --alerte: light-dark(#a02334, #ffb0ba);
+  --alerte-fond: light-dark(#fbeaec, #40212b);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --papier: #131a2b;
-    --feuille: #1c2540;
-    --encre: #e8ecf6;
-    --gris: #a9b4cb;
-    --trait: #35405f;
-    --contour: #7482a6;
-    --cachet: #a9b8ff;
-    --cachet-fort: #c6d0ff;
-    --sur-cachet: #131a2b;
-    --chemise: #6b3241;
-    --chemise-pli: #8a4657;
-    --sur-chemise: #fde6ea;
-    --alerte: #ffb0ba;
-    --alerte-fond: #40212b;
-    color-scheme: dark;
-  }
+/* Choix de la personne : il passe avant le réglage de l'appareil. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 @theme inline {

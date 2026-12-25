@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Readex_Pro } from "next/font/google";
+import { THEME_SCRIPT } from "../lib/theme";
 import { SiteHeader, SiteNavMobile } from "../components/SiteNav";
 import "./globals.css";
 
@@ -24,7 +25,11 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="fr" className={`${readex.variable} antialiased`}>
+    // Le script pose data-theme avant l'hydratation : le serveur ne connaît pas ce choix.
+    <html lang="fr" className={`${readex.variable} antialiased`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body className="flex h-dvh flex-col">
         <a
           href="#contenu"
