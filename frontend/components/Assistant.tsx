@@ -9,6 +9,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { ConversationList } from "./ConversationList";
 import { LanguageSelect } from "./LanguageSelect";
 import { BilingualTitle, ErrorNote, FieldError } from "./Page";
+import { ThemeButton } from "./ThemeButton";
 
 type Turn = { kind: "question"; id: string; text: string } | ({ kind: "answer" } & AnswerItem);
 
@@ -182,15 +183,18 @@ export function Assistant() {
       </aside>
 
       <div className="flex min-h-0 min-w-0 flex-col bg-feuille">
-        <div className="flex items-center justify-between gap-3 border-b border-trait px-4 py-1.5 md:hidden">
+        <div className="flex items-center justify-between gap-1 border-b border-trait px-4 py-1.5 md:hidden">
           <span className="font-semibold">DarijaConnect</span>
-          <button
-            type="button"
-            className="lien min-h-11 px-1"
-            onClick={() => history.current?.showModal()}
-          >
-            Mes discussions
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              className="lien min-h-11 whitespace-nowrap px-1"
+              onClick={() => history.current?.showModal()}
+            >
+              Mes discussions
+            </button>
+            <ThemeButton iconOnly className="-me-3" />
+          </div>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto">

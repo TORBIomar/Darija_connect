@@ -85,11 +85,20 @@ Domaines acceptés : `etat_civil`, `documents_courants`, `orientation`.
 
 | Variable | Rôle | Défaut |
 |---|---|---|
-| `LLM_BASE_URL`, `LLM_MODEL` | Modèle de génération | OpenAI, `gpt-4o-mini` |
-| `EMBEDDING_MODEL` | Modèle d’embeddings | `text-embedding-3-small` |
+| `LLM_BASE_URL`, `LLM_MODEL` | Modèle de génération, par une API compatible OpenAI | Google, `gemini-helium` |
+| `LLM_FALLBACK_MODELS` | Modèles de secours, séparés par des virgules, utilisés si le premier est saturé ou met plus de 12 s | `gemini-3.5-flash-lite` |
+| `LLM_API_KEY` | Clé du fournisseur ([Google AI Studio](https://aistudio.google.com/apikey) pour Gemini) | vide |
+| `LLM_REASONING_EFFORT` | Effort de raisonnement ; vide pour un modèle qui n’en a pas | `medium` |
+| `LLM_TEMPERATURE` | Température ; vide, le fournisseur décide | vide |
+| `EMBEDDING_API_KEY` | Clé des embeddings ; vide, celle du modèle sert | vide |
+| `EMBEDDING_MODEL` | Modèle d’embeddings | `gemini-embedding-001` |
 | `EMBEDDING_DIMENSION` | Taille des vecteurs | `1536` |
-| `RAG_MIN_SIMILARITY` | Similarité cosinus minimale d’un passage | `0.35` |
+| `RAG_MIN_SIMILARITY` | Similarité cosinus minimale d’un passage ; dépend du modèle d’embeddings | `0.60` |
 | `RAG_TOP_K`, `RAG_RERANK_TOP_N` | Passages récupérés puis gardés | `8`, `5` |
+
+Après un changement de `EMBEDDING_MODEL`, réindexez les documents depuis la page Administration : les anciens vecteurs ne sont pas comparables aux nouveaux.
+
+Avec l’offre gratuite de Gemini, Google peut utiliser les questions pour améliorer ses produits. Elle limite aussi `gemini-helium` à 20 requêtes par jour (relevé en décembre 2026) : au-delà, le modèle de secours répond.
 
 Changer la dimension des embeddings demande aussi de modifier le schéma Prisma et les migrations (`vector(1536)`).
 

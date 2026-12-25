@@ -213,4 +213,21 @@ describe('DarijaProcessorService', () => {
     ]);
     expect(next.isVagueRequest).toBe(false);
   });
+
+  it.each([
+    ['bghit nsaib passeport', 'https://www.passeport.ma'],
+    ['بغيت نصاوب الباسبور', 'https://www.passeport.ma'],
+    ['Combien coûte la carte grise ?', 'https://www.narsa.ma'],
+    ['Comment refaire ma carte nationale ?', 'https://www.cnie.ma'],
+    ['Comment créer une entreprise au Maroc ?', 'https://www.idarati.ma'],
+  ])('connait le site officiel de « %s »', (question, site) => {
+    expect(service.analyze(question).officialSite).toBe(site);
+  });
+
+  it('garde le site de la demarche dont on parlait', () => {
+    const next = service.withContext(service.analyze('Et combien ça coûte ?'), [
+      'bghit nsaib passeport',
+    ]);
+    expect(next.officialSite).toBe('https://www.passeport.ma');
+  });
 });

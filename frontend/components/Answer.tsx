@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { api, errorMessage, type Citation } from "../lib/api";
 import { isArabic, sourcesHeading } from "../lib/labels";
+import { LinkedText } from "./LinkedText";
 
 export interface AnswerItem {
   id: string;
@@ -28,7 +29,7 @@ export function Answer({ item, onAsk }: { item: AnswerItem; onAsk: (text: string
           dir={item.direction}
           className="max-w-[65ch] whitespace-pre-wrap text-[1.0625rem] leading-relaxed [overflow-wrap:anywhere] rtl:ml-auto"
         >
-          {item.text}
+          <LinkedText text={item.text} />
         </p>
         {item.note && (
           <p dir="auto" className="mt-3 max-w-[65ch] text-gris">

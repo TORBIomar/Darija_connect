@@ -17,6 +17,7 @@ import { isArabic } from "../lib/labels";
 import { updateStored, useStored } from "../lib/useStored";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { LanguageSelect } from "./LanguageSelect";
+import { LinkedText } from "./LinkedText";
 import { ErrorNote, FieldError } from "./Page";
 
 const SHELF_KEY = "dc_dossiers";
@@ -133,7 +134,7 @@ export function DossierBuilder() {
       <div className="mt-6 empty:hidden" aria-live="polite">
         {error && <ErrorNote onRetry={() => void prepare()}>{error}</ErrorNote>}
         {notice && (
-          <p className="max-w-[65ch] border-s-4 border-contour bg-feuille px-4 py-3">{notice}</p>
+          <p className="max-w-[65ch] border-s-4 border-contour bg-feuille px-4 py-3"><LinkedText text={notice} /></p>
         )}
       </div>
 

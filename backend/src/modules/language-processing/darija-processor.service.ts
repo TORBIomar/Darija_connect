@@ -19,6 +19,8 @@ export interface LanguageAnalysis {
   expandedTerms: string[];
   /** Noms des demarches reconnues : une source doit en citer un pour convenir. */
   topicNames: string[];
+  /** Site ou trouver la demarche quand aucun document ne la couvre. */
+  officialSite: string;
   /** Un papier est demande, sans dire lequel. */
   isVagueRequest: boolean;
   isOutOfScopeCandidate: boolean;
@@ -26,7 +28,11 @@ export interface LanguageAnalysis {
   smallTalk: SmallTalk | null;
 }
 
+/** Portail general, pour les demarches sans site dedie. */
+const DEFAULT_OFFICIAL_SITE = 'https://www.idarati.ma';
+
 interface Topic {
+  officialSite?: string;
   triggers: string[];
   /** Formulation trop large pour servir de nom a la demarche. */
   pattern?: RegExp;
@@ -124,6 +130,7 @@ const DOMAIN_EXPANSION_DICT: Topic[] = [
     ],
   },
   {
+    officialSite: 'https://www.cnie.ma',
     triggers: [
       "\u0627\u0644\u0628\u0637\u0627\u0642\u0629 \u0627\u0644\u0648\u0637\u0646\u064A\u0629",
       'bita9a wataniya',
@@ -141,6 +148,7 @@ const DOMAIN_EXPANSION_DICT: Topic[] = [
     ],
   },
   {
+    officialSite: 'https://www.passeport.ma',
     triggers: ["\u0628\u0627\u0633\u0628\u0648\u0631", 'passeport', 'passport', 'pasport', 'الباسبور', "\u062C\u0648\u0627\u0632 \u0627\u0644\u0633\u0641\u0631", 'paspor'],
     expansions: [
       "passeport biom\u00E9trique",
@@ -148,6 +156,7 @@ const DOMAIN_EXPANSION_DICT: Topic[] = [
     ],
   },
   {
+    officialSite: 'https://www.chikaya.ma',
     triggers: ["\u0634\u0643\u0627\u064A\u0629", 'chikaya', "r\u00E9clamation", 'reclamation', "\u062A\u0638\u0644\u0645"],
     expansions: [
       "r\u00E9clamation administrative",
@@ -157,6 +166,7 @@ const DOMAIN_EXPANSION_DICT: Topic[] = [
     ],
   },
   {
+    officialSite: 'https://www.narsa.ma',
     triggers: ['permis', 'البيرمي', 'رخصة السياقة'],
     expansions: ['permis de conduire', 'رخصة السياقة'],
   },
@@ -165,10 +175,12 @@ const DOMAIN_EXPANSION_DICT: Topic[] = [
     expansions: ['mariage', 'الزواج'],
   },
   {
+    officialSite: 'https://casierjudiciaire.justice.gov.ma',
     triggers: ['casier judiciaire', 'anthropométrique', 'anthropometrique', 'السجل العدلي'],
     expansions: ['casier judiciaire', 'fiche anthropométrique', 'السجل العدلي'],
   },
   {
+    officialSite: 'https://www.narsa.ma',
     triggers: ['carte grise', 'البطاقة الرمادية', 'لاكارط كريز'],
     expansions: ['carte grise', 'البطاقة الرمادية'],
   },
@@ -236,6 +248,9 @@ export class DarijaProcessorService {
       searchQueries,
       expandedTerms,
       topicNames: topics.flatMap((t) => t.triggers),
+      officialSite:
+        topics.find((t) => t.officialSite)?.officialSite ??
+        DEFAULT_OFFICIAL_SITE,
       isVagueRequest: topics.length === 0 && isVagueRequest(originalQuery),
       isOutOfScopeCandidate,
       smallTalk: smallTalk?.kind ?? null,
@@ -263,6 +278,7 @@ export class DarijaProcessorService {
       ...analysis,
       expandedTerms: topic.expandedTerms,
       topicNames: topic.topicNames,
+      officialSite: topic.officialSite,
       isVagueRequest: false,
       searchQueries: [
         ...new Set([...topic.searchQueries, ...analysis.searchQueries]),

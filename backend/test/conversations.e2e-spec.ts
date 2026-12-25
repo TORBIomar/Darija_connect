@@ -244,9 +244,7 @@ describe('Conversations (e2e)', () => {
     });
     await ask(id, sessionId, { content: QUESTION }).expect(201);
     const history = t.llm.calls[0].messages.slice(1, -1).map((m) => m.content);
-    expect(history).toEqual(
-      [9, 10, 11, 12, 13, 14].map((n) => `message ${n}`),
-    );
+    expect(history).toEqual([9, 10, 11, 12, 13, 14].map((n) => `message ${n}`));
   });
 
   it("n'enregistre la question qu'une fois quand un nouvel essai suit une panne", async () => {
@@ -323,6 +321,49 @@ describe('Conversations (e2e)', () => {
       followUps: ['Où aller ?'],
       citations: [],
     });
+  });
+
+  it('donne le site officiel quand le modele ne trouve pas la reponse', async () => {
+    await t.indexDocument('Fiche', RESIDENCE, 0.8);
+    const reply = t.llm.reply;
+    t.llm.reply = {
+      status: 'INSUFFICIENT_SOURCES',
+      answer: 'Le prix n’est pas indiqué.',
+      citedLabels: ['S1'],
+    };
+    const { id, sessionId } = await newConversation();
+    const { body } = await ask(id, sessionId, { content: QUESTION });
+    t.llm.reply = reply;
+    expect(body.status).toBe('INSUFFICIENT_SOURCES');
+    expect(body.answer).toMatch(/^Le prix n’est pas indiqué\.\nhttps:\/\/\S+$/);
+  });
+
+  it('retire de la reponse les etiquettes de sources', async () => {
+    await t.indexDocument('Fiche', RESIDENCE, 0.8);
+    const reply = t.llm.reply;
+    t.llm.reply = {
+      status: 'ANSWERED',
+      answer: 'Allez à l’arrondissement [S1]. Signez [S1, S2].',
+      citedLabels: ['S1'],
+    };
+    const { id, sessionId } = await newConversation();
+    const { body } = await ask(id, sessionId, { content: QUESTION });
+    t.llm.reply = reply;
+    expect(body.answer).toBe('Allez à l’arrondissement. Signez.');
+  });
+
+  it('demande au modele l’ecriture attendue', async () => {
+    await t.indexDocument('Fiche', RESIDENCE, 0.8);
+    const { id, sessionId } = await newConversation();
+    const system = async (preferredLang: string) => {
+      t.llm.calls.length = 0;
+      await ask(id, sessionId, { content: QUESTION, preferredLang }).expect(
+        201,
+      );
+      return t.llm.calls[0].messages[0].content;
+    };
+    expect(await system('darija_arabizi')).toContain('Aucune lettre arabe');
+    expect(await system('darija_ar')).toContain('en lettres arabes');
   });
 
   describe('langue forcee', () => {
@@ -407,10 +448,17 @@ describe('Conversations (e2e)', () => {
 
   it('refuse un message vide et nettoie les caracteres invisibles', async () => {
     const { id, sessionId } = await newConversation();
-    for (const content of ['     ', '\u200b\u200b\u200b', '\u0000\u0000\u0000']) {
+    for (const content of [
+      '     ',
+      '\u200b\u200b\u200b',
+      '\u0000\u0000\u0000',
+    ]) {
       await ask(id, sessionId, { content }).expect(400);
     }
-    for (const content of ['acte\u0000 de naissance', 'acte \ud800de naissance']) {
+    for (const content of [
+      'acte\u0000 de naissance',
+      'acte \ud800de naissance',
+    ]) {
       await ask(id, sessionId, { content }).expect(201);
     }
     const stored = await t.prisma.message.findMany({
@@ -442,17 +490,25 @@ describe('Conversations (e2e)', () => {
     ['hhhh', 'darija_arabizi', /^Ma l9it/],
     ['euh', 'fr', /^Je n'ai rien trouvé/],
     ['مممم', 'ar', /^لم أجد/],
-  ])('demande quelle demarche quand « %s » ne dit rien', async (content, lang, answer) => {
-    const { id, sessionId } = await newConversation();
-    const { body } = await ask(id, sessionId, { content, preferredLang: lang }).expect(201);
-    expect(body).toMatchObject({ status: 'CLARIFICATION', citations: [] });
-    expect(body.answer).toMatch(answer);
-    expect(body.followUps.length).toBeGreaterThan(0);
-  });
+  ])(
+    'demande quelle demarche quand « %s » ne dit rien',
+    async (content, lang, answer) => {
+      const { id, sessionId } = await newConversation();
+      const { body } = await ask(id, sessionId, {
+        content,
+        preferredLang: lang,
+      }).expect(201);
+      expect(body).toMatchObject({ status: 'CLARIFICATION', citations: [] });
+      expect(body.answer).toMatch(answer);
+      expect(body.followUps.length).toBeGreaterThan(0);
+    },
+  );
 
   it('dit qu’il manque une source quand une demarche courte est reconnue', async () => {
     const { id, sessionId } = await newConversation();
-    const { body } = await ask(id, sessionId, { content: 'Mon passeport ?' }).expect(201);
+    const { body } = await ask(id, sessionId, {
+      content: 'Mon passeport ?',
+    }).expect(201);
     expect(body.status).toBe('INSUFFICIENT_SOURCES');
   });
 
@@ -460,40 +516,56 @@ describe('Conversations (e2e)', () => {
     ['Je veux un certificat', 'fr'],
     ['بغيت شهادة', 'darija_ar'],
     ['bghit chahada', 'darija_arabizi'],
-  ])('demande quel document pour « %s », meme si un passage ressemble', async (content, lang) => {
-    await t.indexDocument('Fiche', RESIDENCE, 0.8);
-    const { id, sessionId } = await newConversation();
-    const { body } = await ask(id, sessionId, { content }).expect(201);
-    expect(body).toMatchObject({
-      status: 'CLARIFICATION',
-      detectedLang: lang,
-      citations: [],
-    });
-    expect(body.followUps.length).toBeGreaterThan(0);
-    expect(t.llm.calls).toHaveLength(0);
-  });
+  ])(
+    'demande quel document pour « %s », meme si un passage ressemble',
+    async (content, lang) => {
+      await t.indexDocument('Fiche', RESIDENCE, 0.8);
+      const { id, sessionId } = await newConversation();
+      const { body } = await ask(id, sessionId, { content }).expect(201);
+      expect(body).toMatchObject({
+        status: 'CLARIFICATION',
+        detectedLang: lang,
+        citations: [],
+      });
+      expect(body.followUps.length).toBeGreaterThan(0);
+      expect(t.llm.calls).toHaveLength(0);
+    },
+  );
 
   it('repond a une suite vague avec la demarche en cours', async () => {
     await t.indexDocument('Fiche', RESIDENCE, 0.8);
     const { id, sessionId } = await newConversation();
     await ask(id, sessionId, { content: QUESTION }).expect(201);
-    const { body } = await ask(id, sessionId, { content: 'Quels papiers ?' }).expect(201);
+    const { body } = await ask(id, sessionId, {
+      content: 'Quels papiers ?',
+    }).expect(201);
     expect(body.status).toBe('ANSWERED');
   });
 
   describe('demarche absente des documents', () => {
     it('ne cite pas le document d’une autre demarche', async () => {
-      await t.indexDocument('Fiche', `${RESIDENCE} Pièce : carte nationale.`, 0.8);
+      await t.indexDocument(
+        'Fiche',
+        `${RESIDENCE} Pièce : carte nationale.`,
+        0.8,
+      );
       const { id, sessionId } = await newConversation();
       const { body } = await ask(id, sessionId, {
         content: 'Combien coûte la carte grise ?',
       }).expect(201);
-      expect(body).toMatchObject({ status: 'INSUFFICIENT_SOURCES', citations: [] });
+      expect(body).toMatchObject({
+        status: 'INSUFFICIENT_SOURCES',
+        citations: [],
+      });
       expect(t.llm.calls).toHaveLength(0);
     });
 
     it('cite le document dont seul le titre nomme la demarche', async () => {
-      await t.indexDocument('Carte Grise', 'Pièces à fournir : la facture du véhicule, une assurance en cours de validité et le formulaire rempli.', 0.8);
+      await t.indexDocument(
+        'Carte Grise',
+        'Pièces à fournir : la facture du véhicule, une assurance en cours de validité et le formulaire rempli.',
+        0.8,
+      );
       const { id, sessionId } = await newConversation();
       const { body } = await ask(id, sessionId, {
         content: 'Combien coûte la carte grise ?',
@@ -501,4 +573,23 @@ describe('Conversations (e2e)', () => {
       expect(body.status).toBe('ANSWERED');
     });
   });
+
+  it.each([
+    ['bghit nsaib passeport', 'darija_arabizi'],
+    ['بغيت نصاوب الباسبور', 'darija_ar'],
+    ['Comment faire un passeport ?', 'fr'],
+    ['كيف أحصل على جواز السفر؟', 'ar'],
+  ])(
+    'donne le site officiel quand aucun document ne couvre « %s »',
+    async (content, lang) => {
+      const { id, sessionId } = await newConversation();
+      const { body } = await ask(id, sessionId, { content }).expect(201);
+      expect(body).toMatchObject({
+        status: 'INSUFFICIENT_SOURCES',
+        detectedLang: lang,
+      });
+      expect(body.answer.split('\n').at(-1)).toBe('https://www.passeport.ma');
+      expect(t.llm.calls).toHaveLength(0);
+    },
+  );
 });
