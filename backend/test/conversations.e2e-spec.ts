@@ -455,4 +455,50 @@ describe('Conversations (e2e)', () => {
     const { body } = await ask(id, sessionId, { content: 'Mon passeport ?' }).expect(201);
     expect(body.status).toBe('INSUFFICIENT_SOURCES');
   });
+
+  it.each([
+    ['Je veux un certificat', 'fr'],
+    ['بغيت شهادة', 'darija_ar'],
+    ['bghit chahada', 'darija_arabizi'],
+  ])('demande quel document pour « %s », meme si un passage ressemble', async (content, lang) => {
+    await t.indexDocument('Fiche', RESIDENCE, 0.8);
+    const { id, sessionId } = await newConversation();
+    const { body } = await ask(id, sessionId, { content }).expect(201);
+    expect(body).toMatchObject({
+      status: 'CLARIFICATION',
+      detectedLang: lang,
+      citations: [],
+    });
+    expect(body.followUps.length).toBeGreaterThan(0);
+    expect(t.llm.calls).toHaveLength(0);
+  });
+
+  it('repond a une suite vague avec la demarche en cours', async () => {
+    await t.indexDocument('Fiche', RESIDENCE, 0.8);
+    const { id, sessionId } = await newConversation();
+    await ask(id, sessionId, { content: QUESTION }).expect(201);
+    const { body } = await ask(id, sessionId, { content: 'Quels papiers ?' }).expect(201);
+    expect(body.status).toBe('ANSWERED');
+  });
+
+  describe('demarche absente des documents', () => {
+    it('ne cite pas le document d’une autre demarche', async () => {
+      await t.indexDocument('Fiche', `${RESIDENCE} Pièce : carte nationale.`, 0.8);
+      const { id, sessionId } = await newConversation();
+      const { body } = await ask(id, sessionId, {
+        content: 'Combien coûte la carte grise ?',
+      }).expect(201);
+      expect(body).toMatchObject({ status: 'INSUFFICIENT_SOURCES', citations: [] });
+      expect(t.llm.calls).toHaveLength(0);
+    });
+
+    it('cite le document dont seul le titre nomme la demarche', async () => {
+      await t.indexDocument('Carte Grise', 'Pièces à fournir : la facture du véhicule, une assurance en cours de validité et le formulaire rempli.', 0.8);
+      const { id, sessionId } = await newConversation();
+      const { body } = await ask(id, sessionId, {
+        content: 'Combien coûte la carte grise ?',
+      }).expect(201);
+      expect(body.status).toBe('ANSWERED');
+    });
+  });
 });

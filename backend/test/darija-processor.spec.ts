@@ -166,4 +166,51 @@ describe('DarijaProcessorService', () => {
   ])('reconnait aussi la langue de « %s »', (text, lang) => {
     expect(service.analyze(text).detectedLang).toBe(lang);
   });
+
+  it.each([
+    'Combien coûte la carte grise ?',
+    'Je veux renouveler la carte de séjour',
+    'بغيت لاكارط كريز',
+  ])('ne prend pas « %s » pour la carte nationale', (text) => {
+    expect(service.analyze(text).expandedTerms).not.toContain('CNIE');
+  });
+
+  it.each(['bghit njdd la carte', 'Où refaire la carte d’identité ?', 'بغيت نجدد لاكارط'])(
+    'reconnait la carte nationale dans « %s »',
+    (text) => {
+      expect(service.analyze(text).expandedTerms).toContain('CNIE');
+    },
+  );
+
+  it.each([
+    'Je veux un certificat',
+    'Bonjour, il me faut une attestation svp',
+    'certificat',
+    'Quels papiers ?',
+    'bghit chi chahada 3afak',
+    'chno lwra9 ?',
+    'بغيت شهادة',
+    'أريد وثيقة',
+  ])('voit que « %s » ne dit pas quel document', (text) => {
+    expect(service.analyze(text).isVagueRequest).toBe(true);
+  });
+
+  it.each([
+    'Je veux un certificat de résidence',
+    'Je veux un certificat médical',
+    'Je veux un certificat de travail',
+    'bghit chahadat sokna',
+    'بغيت شهادة السكنى',
+    'شهادة العزوبة',
+    'Combien ça coûte ?',
+  ])('voit que « %s » est assez précis', (text) => {
+    expect(service.analyze(text).isVagueRequest).toBe(false);
+  });
+
+  it('garde la demarche en cours quand la suite reste vague', () => {
+    const next = service.withContext(service.analyze('Quels papiers ?'), [
+      'Comment obtenir un acte de naissance ?',
+    ]);
+    expect(next.isVagueRequest).toBe(false);
+  });
 });

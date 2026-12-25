@@ -86,7 +86,7 @@ const HELP: Record<ReplyLanguage, string[]> = {
 };
 
 /** « Salaaam », « السَّلام » et « سلام » doivent se reconnaitre malgre leur graphie. */
-function words(text: string): string[] {
+export function words(text: string): string[] {
   const plain = text
     .toLowerCase()
     .normalize('NFD')
@@ -111,6 +111,11 @@ const KINDS: Array<[SmallTalk, Map<string, ReplyLanguage>]> = [
   ['greeting', index(GREETINGS)],
 ];
 const ALL_WORDS = index(FILLERS, GREETINGS, GOODBYES, THANKS);
+
+export function isCourtesyWord(word: string): boolean {
+  return ALL_WORDS.has(word);
+}
+
 const HELP_PHRASES = new Map(
   Object.entries(HELP).flatMap(([lang, phrases]) =>
     phrases.map((phrase) => [words(phrase).join(' '), lang as ReplyLanguage]),
