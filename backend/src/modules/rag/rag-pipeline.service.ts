@@ -115,7 +115,33 @@ export class RagPipelineService {
     const relevant = candidates.filter(
       (c) => c.similarity >= this.minSimilarity,
     );
-    return this.rerankCandidates(relevant, analysis, this.rerankTopN);
+    return this.rerankCandidates(
+      this.keepOnTopic(relevant, analysis.topicNames),
+      analysis,
+      this.rerankTopN,
+    );
+  }
+
+  /**
+   * Un mot commun (« carte ») suffit a rapprocher deux demarches. Quand la
+   * demarche est connue, seuls restent les documents qui la nomment.
+   */
+  private keepOnTopic(
+    chunks: RankedChunk[],
+    topicNames: string[],
+  ): RankedChunk[] {
+    if (topicNames.length === 0) return chunks;
+    const onTopic = new Set(
+      chunks
+        .filter((c) =>
+          this.darija.mentionsTopic(
+            `${c.documentTitle}\n${c.content}`,
+            topicNames,
+          ),
+        )
+        .map((c) => c.documentId),
+    );
+    return chunks.filter((c) => onTopic.has(c.documentId));
   }
 
   async execute(
@@ -140,12 +166,15 @@ export class RagPipelineService {
     const earlierQuestions = history
       .filter((m) => m.role === 'user')
       .map((m) => m.content);
-    const reranked = await this.retrieveRelevantChunks(
-      this.darija.withContext(analysis, earlierQuestions),
-      this.topK,
-    );
+    const inContext = this.darija.withContext(analysis, earlierQuestions);
+    if (inContext.isVagueRequest) {
+      return this.buildClarification(targetLang, 'whichDocument');
+    }
+    const reranked = await this.retrieveRelevantChunks(inContext, this.topK);
     if (reranked.length === 0) {
-      if (this.isUnclear(analysis)) return this.buildUnclearResponse(targetLang);
+      if (this.isUnclear(analysis)) {
+        return this.buildClarification(targetLang, 'unclear');
+      }
       return this.buildInsufficientSourcesResponse(targetLang);
     }
 
@@ -384,11 +413,14 @@ export class RagPipelineService {
     );
   }
 
-  private buildUnclearResponse(lang: SupportedLanguage): RagResult {
+  private buildClarification(
+    lang: SupportedLanguage,
+    message: 'unclear' | 'whichDocument',
+  ): RagResult {
     const messages = SYSTEM_MESSAGES[replyLanguage(lang)];
     return {
       status: 'CLARIFICATION',
-      answer: messages.unclear,
+      answer: messages[message],
       followUps: messages.examples,
       citations: [],
     };

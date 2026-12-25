@@ -293,7 +293,7 @@ export function Assistant() {
               <p id="question-aide" className="text-sm text-gris">
                 Sans CIN, téléphone ni RIB.
               </p>
-              <div className="flex flex-1 items-center justify-end gap-3">
+              <div className="flex max-w-full flex-1 items-center justify-end gap-3">
                 <label htmlFor="langue-reponse" className="sr-only">
                   Langue de la réponse
                 </label>
@@ -302,7 +302,7 @@ export function Assistant() {
                   allowAuto
                   value={language}
                   onChange={setLanguage}
-                  className="max-w-52"
+                  className="w-auto min-w-40 max-w-52"
                 />
                 <button type="submit" className="bouton" aria-disabled={waiting}>
                   Envoyer

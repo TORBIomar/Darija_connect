@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { detectLanguage } from './language-detection';
 import { detectSmallTalk, type SmallTalk } from './small-talk';
+import { isVagueRequest } from './vague-request';
 
 export type SupportedLanguage =
   | 'darija_ar'
@@ -16,12 +17,23 @@ export interface LanguageAnalysis {
   normalizedQuery: string;
   searchQueries: string[];
   expandedTerms: string[];
+  /** Noms des demarches reconnues : une source doit en citer un pour convenir. */
+  topicNames: string[];
+  /** Un papier est demande, sans dire lequel. */
+  isVagueRequest: boolean;
   isOutOfScopeCandidate: boolean;
   /** Politesse ou demande d'aide seule : rien a chercher dans les sources. */
   smallTalk: SmallTalk | null;
 }
 
-const DOMAIN_EXPANSION_DICT: Array<{ triggers: string[]; expansions: string[] }> = [
+interface Topic {
+  triggers: string[];
+  /** Formulation trop large pour servir de nom a la demarche. */
+  pattern?: RegExp;
+  expansions: string[];
+}
+
+const DOMAIN_EXPANSION_DICT: Topic[] = [
   {
     triggers: [
       "\u0639\u0642\u062F \u0627\u0632\u062F\u064A\u0627\u062F",
@@ -116,10 +128,12 @@ const DOMAIN_EXPANSION_DICT: Array<{ triggers: string[]; expansions: string[] }>
       "\u0627\u0644\u0628\u0637\u0627\u0642\u0629 \u0627\u0644\u0648\u0637\u0646\u064A\u0629",
       'bita9a wataniya',
       'carte nationale',
+      "carte d'identité",
       'cnie',
-      "\u0644\u0627\u0643\u0627\u0631\u0637",
-      'la carte',
     ],
+    // « la carte » seule designe la carte nationale, pas « la carte grise ».
+    pattern:
+      /la carte(?!\s+(?:grise|bancaire|professionnelle|ramed|amo|de\s|d['’]\s?(?!identit)))|لاكارط(?!\s+(?:كريز|ديال))/,
     expansions: [
       "carte nationale identit\u00E9 \u00E9lectronique",
       'CNIE',
@@ -195,7 +209,8 @@ export class DarijaProcessorService {
         ? this.transliterateArabiziTokens(normalizedArabic)
         : normalizedArabic;
 
-    const expandedTerms = this.collectDomainExpansions(lower, normalizedArabic);
+    const topics = this.findTopics(lower, normalizedArabic);
+    const expandedTerms = [...new Set(topics.flatMap((t) => t.expansions))];
     const searchQueries = Array.from(
       new Set(
         [
@@ -220,6 +235,8 @@ export class DarijaProcessorService {
       normalizedQuery: normalizedArabic,
       searchQueries,
       expandedTerms,
+      topicNames: topics.flatMap((t) => t.triggers),
+      isVagueRequest: topics.length === 0 && isVagueRequest(originalQuery),
       isOutOfScopeCandidate,
       smallTalk: smallTalk?.kind ?? null,
     };
@@ -245,10 +262,29 @@ export class DarijaProcessorService {
     return {
       ...analysis,
       expandedTerms: topic.expandedTerms,
+      topicNames: topic.topicNames,
+      isVagueRequest: false,
       searchQueries: [
         ...new Set([...topic.searchQueries, ...analysis.searchQueries]),
       ],
     };
+  }
+
+  /** Vrai si le texte cite une des demarches, sans tenir compte des accents ni de la casse. */
+  mentionsTopic(text: string, topicNames: string[]): boolean {
+    const plain = this.plain(text);
+    return topicNames.some((name) => plain.includes(this.plain(name)));
+  }
+
+  private plain(text: string): string {
+    return this.normalizeArabic(
+      text
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036F]/g, '')
+        .normalize('NFC')
+        .replace(/’/g, "'"),
+    );
   }
 
   normalizeArabic(text: string): string {
@@ -323,18 +359,16 @@ export class DarijaProcessorService {
     return unique.join(' | ');
   }
 
-  private collectDomainExpansions(lower: string, normalizedAr: string): string[] {
-    const terms = new Set<string>();
-    for (const entry of DOMAIN_EXPANSION_DICT) {
-      const matched = entry.triggers.some(
-        (t) =>
-          lower.includes(t.toLowerCase()) ||
-          normalizedAr.includes(this.normalizeArabic(t)),
-      );
-      if (matched) {
-        for (const exp of entry.expansions) terms.add(exp);
-      }
-    }
-    return Array.from(terms);
+  private findTopics(lower: string, normalizedAr: string): Topic[] {
+    const latin = lower.replace(/’/g, "'");
+    return DOMAIN_EXPANSION_DICT.filter(
+      ({ triggers, pattern }) =>
+        pattern?.test(latin) ||
+        triggers.some(
+          (t) =>
+            latin.includes(t.toLowerCase()) ||
+            normalizedAr.includes(this.normalizeArabic(t)),
+        ),
+    );
   }
 }
