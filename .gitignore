@@ -9,6 +9,7 @@ node_modules/
 
 # Builds & outputs
 dist/
+*.tsbuildinfo
 .next/
 out/
 coverage/
