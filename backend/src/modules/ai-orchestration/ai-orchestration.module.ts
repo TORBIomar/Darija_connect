@@ -1,8 +1,6 @@
 import { Module } from '@nestjs/common';
-import {
-  EMBEDDING_PROVIDER,
-  LLM_PROVIDER,
-} from './ai-providers.interface';
+import { AnswerCache } from './answer-cache';
+import { EMBEDDING_PROVIDER, LLM_PROVIDER } from './ai-providers.interface';
 import {
   OpenAiCompatibleEmbeddingProvider,
   OpenAiCompatibleLlmProvider,
@@ -10,9 +8,13 @@ import {
 
 @Module({
   providers: [
+    AnswerCache,
     { provide: LLM_PROVIDER, useClass: OpenAiCompatibleLlmProvider },
-    { provide: EMBEDDING_PROVIDER, useClass: OpenAiCompatibleEmbeddingProvider },
+    {
+      provide: EMBEDDING_PROVIDER,
+      useClass: OpenAiCompatibleEmbeddingProvider,
+    },
   ],
-  exports: [LLM_PROVIDER, EMBEDDING_PROVIDER],
+  exports: [AnswerCache, LLM_PROVIDER, EMBEDDING_PROVIDER],
 })
 export class AiOrchestrationModule {}

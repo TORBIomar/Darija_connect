@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Request, Response } from 'express';
+import { AiUnavailableException } from '../../modules/ai-orchestration/ai-unavailable.exception';
 
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
@@ -30,7 +31,11 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       const body = exception.getResponse();
       if (typeof body === 'string') {
         message = body;
-      } else if (typeof body === 'object' && body !== null && 'message' in body) {
+      } else if (
+        typeof body === 'object' &&
+        body !== null &&
+        'message' in body
+      ) {
         const msg = (body as { message: unknown }).message;
         message =
           typeof msg === 'string' || Array.isArray(msg)
@@ -50,6 +55,12 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         status = HttpStatus.BAD_REQUEST;
         message = 'Référence relationnelle invalide.';
       }
+    }
+
+    if (exception instanceof AiUnavailableException) {
+      this.logger.error(
+        `Modèle indisponible sur ${request.method} ${request.url} : ${exception.detail}`,
+      );
     }
 
     // Toute panne imprevue laisse une trace, y compris une erreur de base inconnue.

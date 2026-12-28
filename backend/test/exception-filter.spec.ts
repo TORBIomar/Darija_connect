@@ -1,5 +1,6 @@
 import { type ArgumentsHost, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { AiUnavailableException } from '../src/modules/ai-orchestration/ai-unavailable.exception';
 import { GlobalExceptionFilter } from '../src/common/filters/http-exception.filter';
 
 describe('Filtre des erreurs', () => {
@@ -47,8 +48,21 @@ describe('Filtre des erreurs', () => {
     }
   });
 
+  it('garde pour le journal la cause technique d’une panne du modele', () => {
+    const { status, body, logged } = handle(
+      new AiUnavailableException('Erreur fournisseur LLM (429) : quota'),
+    );
+    expect(status).toBe(503);
+    expect(body?.message).toContain('Réessayez');
+    expect(body?.message).not.toContain('429');
+    expect(JSON.stringify(logged)).toContain('429');
+  });
+
   it('ne journalise pas les refus attendus', () => {
     expect(handle(new NotFoundException()).logged).toHaveLength(0);
-    expect(handle(prismaError('P2025'))).toMatchObject({ status: 404, logged: [] });
+    expect(handle(prismaError('P2025'))).toMatchObject({
+      status: 404,
+      logged: [],
+    });
   });
 });

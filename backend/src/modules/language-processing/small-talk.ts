@@ -20,7 +20,7 @@ const GREETINGS: Words = {
 const THANKS: Words = {
   fr: 'merci thanks',
   darija_arabizi:
-    'choukran choukrane chokran chukran shukran barakallah barakallahoufik ykhalik ykhellik',
+    'choukran choukrane chokran chukran shukran barakallah barakallahoufik ykhalik ykhellik yrhem yrham',
   darija_ar: 'شكرا مشكور بارك يخليك يرحم الوالدين',
 };
 
@@ -34,7 +34,7 @@ const GOODBYES: Words = {
 const FILLERS: Words = {
   fr: 'ca va cv bien vous tu et a au tous monsieur madame beaucoup infiniment bonne ok svp stp',
   darija_arabizi:
-    '3alaykoum 3alaykom 3alikoum 3alikom 3likoum 3likom 3lik alaykoum alikoum aleykoum wa w o ou khouya khoya khti lkhir nour bikhir bzaf bzzaf lik likom allah lah oufik 3afak ki dayr dayra',
+    '3alaykoum 3alaykom 3alikoum 3alikom 3likoum 3likom 3lik alaykoum alikoum aleykoum wa w o ou khouya khoya khti lkhir nour bikhir bzaf bzzaf lik likom allah lah oufik 3afak ki dayr dayra safi lwalidin lwalidine walidin mezyan mzyan',
   darija_ar:
     'عليكم وعليكم عليك ورحمة الله وبركاته الخير النور وسهلا بك بكم بيك خويا ختي بخير بزاف جزيلا لك ليك ليكم فيك مع السلامة كيف كي داير دايرة راسك فراسك عافاك',
 };
@@ -66,6 +66,16 @@ const HELP: Record<ReplyLanguage, string[]> = {
     'wach t9der t3awni',
     'chno katdir',
     'chnou katdir',
+    'nta chkoun',
+    'nti chkoun',
+    'ach katdir',
+    'ach kat dir',
+    'ach kat3ref dir',
+    'chno kat3ref dir',
+    'chno t9der dir',
+    'chno t9der dir liya',
+    'kifach katkhdem',
+    'kifach kat khdem',
   ],
   darija_ar: [
     'شكون نتا',
@@ -75,6 +85,11 @@ const HELP: Record<ReplyLanguage, string[]> = {
     'واش تقدر تعاوني',
     'شنو كدير',
     'شنو كتعرف دير',
+    'نتا شكون',
+    'شنو تقدر دير',
+    'شنو كتقدر دير',
+    'اش كتعرف دير',
+    'كيفاش كتخدم',
   ],
   ar: [
     'من أنت',
@@ -169,7 +184,10 @@ const REPLIES: Record<ReplyLanguage, Record<SmallTalk, SmallTalkReply>> = {
       answer: 'Avec plaisir. Avez-vous une autre démarche à préparer ?',
       followUps: [],
     },
-    goodbye: { answer: 'Au revoir, et bon courage pour vos démarches.', followUps: [] },
+    goodbye: {
+      answer: 'Au revoir, et bon courage pour vos démarches.',
+      followUps: [],
+    },
     help: {
       answer:
         'Je suis DarijaConnect, un assistant d’information sur les démarches administratives marocaines. Je réponds à partir de documents officiels et je cite mes sources. Je ne représente aucune administration. Quelle démarche voulez-vous faire ?',
@@ -186,7 +204,10 @@ const REPLIES: Record<ReplyLanguage, Record<SmallTalk, SmallTalkReply>> = {
       answer: 'على الرحب والسعة. هل لديك مسطرة أخرى؟',
       followUps: [],
     },
-    goodbye: { answer: 'مع السلامة، وبالتوفيق في مساطرك الإدارية.', followUps: [] },
+    goodbye: {
+      answer: 'مع السلامة، وبالتوفيق في مساطرك الإدارية.',
+      followUps: [],
+    },
     help: {
       answer:
         'أنا DarijaConnect، مساعد للمعلومات حول المساطر الإدارية المغربية. أجيب انطلاقا من وثائق رسمية وأذكر مصادري، ولا أمثل أي إدارة. ما هي المسطرة التي تريد القيام بها؟',

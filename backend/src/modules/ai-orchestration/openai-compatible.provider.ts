@@ -1,9 +1,6 @@
-import {
-  Injectable,
-  Logger,
-  ServiceUnavailableException,
-} from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { AiUnavailableException } from './ai-unavailable.exception';
 import type {
   EmbeddingProvider,
   LlmGenerateOptions,
@@ -12,13 +9,45 @@ import type {
 
 const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
 
-/** Attente avant de passer au modele de secours. */
-const FALLBACK_AFTER_MS = 12_000;
-/** Duree pendant laquelle un modele en panne est laisse de cote. */
-const COOLDOWN_MS = 5 * 60_000;
+/** Sans reponse apres ce delai, le modele suivant part aussi : le premier gagne. */
+const NEXT_MODEL_AFTER_MS = 6_000;
+/** Temps total accorde a une reponse, tous modeles compris. */
+const DEADLINE_MS = 45_000;
+const MAX_ATTEMPTS_PER_MODEL = 4;
+const RETRY_PAUSE_MS = 1_500;
+/** Duree pendant laquelle un modele sature, ou sans quota, passe en dernier. */
+const BUSY_MS = 60_000;
+const NO_QUOTA_MS = 10 * 60_000;
 
 /** Cle refusee : aucun autre modele ne repondrait mieux. */
-class ProviderRefusal extends ServiceUnavailableException {}
+class ProviderRefusal extends AiUnavailableException {}
+
+interface Outcome {
+  model: string;
+  content?: string;
+  error?: unknown;
+}
+
+function describe(error: unknown): string {
+  if (error instanceof AiUnavailableException) return error.detail;
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Le premier resultat, ou rien si le delai passe avant. */
+async function firstOf<T>(
+  results: Promise<T>[],
+  ms: number,
+): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), Math.max(0, ms));
+  });
+  try {
+    return await Promise.race([...results, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -31,6 +60,7 @@ async function postJsonWithRetry(
   timeoutMs: number,
   label: string,
   maxAttempts = 3,
+  cancel?: AbortSignal,
 ): Promise<Response> {
   let lastError = 'Erreur reseau inconnue.';
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -39,7 +69,9 @@ async function postJsonWithRetry(
         method: 'POST',
         headers,
         body,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: cancel
+          ? AbortSignal.any([AbortSignal.timeout(timeoutMs), cancel])
+          : AbortSignal.timeout(timeoutMs),
       });
       if (response.ok) return response;
 
@@ -49,19 +81,19 @@ async function postJsonWithRetry(
         throw new ProviderRefusal(lastError);
       }
       if (!RETRYABLE_STATUSES.has(response.status) || attempt === maxAttempts) {
-        throw new ServiceUnavailableException(lastError);
+        throw new AiUnavailableException(lastError);
       }
     } catch (err) {
-      if (err instanceof ServiceUnavailableException) throw err;
+      if (err instanceof AiUnavailableException) throw err;
       const message = err instanceof Error ? err.message : String(err);
       lastError = `Echec connexion fournisseur ${label} : ${message}`;
       if (attempt === maxAttempts) {
-        throw new ServiceUnavailableException(lastError);
+        throw new AiUnavailableException(lastError);
       }
     }
     await sleep(600 * Math.pow(2, attempt - 1));
   }
-  throw new ServiceUnavailableException(lastError);
+  throw new AiUnavailableException(lastError);
 }
 
 @Injectable()
@@ -85,7 +117,7 @@ export class OpenAiCompatibleLlmProvider implements LlmProvider {
     const allowJsonMode = this.config.get<string>('LLM_JSON_MODE') !== 'false';
 
     if (!baseUrl || !model) {
-      throw new ServiceUnavailableException(
+      throw new AiUnavailableException(
         'Fournisseur LLM non configure (variables LLM_BASE_URL et LLM_MODEL requises).',
       );
     }
@@ -113,61 +145,130 @@ export class OpenAiCompatibleLlmProvider implements LlmProvider {
       body.response_format = { type: 'json_object' };
     }
 
-    const url = `${baseUrl}/chat/completions`;
-    const models = this.availableModels(model);
-    for (const candidate of models.slice(0, -1)) {
-      try {
-        return await this.request(
-          url,
-          headers,
-          { model: candidate, ...body },
-          1,
-        );
-      } catch (err) {
-        if (err instanceof ProviderRefusal) throw err;
-        this.unavailableUntil.set(candidate, Date.now() + COOLDOWN_MS);
-        this.logger.warn(`${candidate} indisponible, modele suivant.`);
-      }
-    }
-    const last = models[models.length - 1];
-    return this.request(url, headers, { model: last, ...body });
+    return this.race(`${baseUrl}/chat/completions`, headers, body, model);
   }
 
-  /** Modeles a essayer, dans l'ordre. Le dernier reste toujours disponible. */
-  private availableModels(main: string): string[] {
+  /**
+   * Interroge les modeles dans l'ordre. Le suivant part des qu'un modele echoue
+   * ou tarde, sans abandonner celui qui tarde ; la premiere reponse est gardee.
+   * Un modele sature reprend sa place dans la file apres une courte pause.
+   */
+  private async race(
+    url: string,
+    headers: Record<string, string>,
+    body: Record<string, unknown>,
+    main: string,
+  ): Promise<string> {
+    const deadline = Date.now() + DEADLINE_MS;
+    const stop = new AbortController();
+    const pending = new Map<string, Promise<Outcome>>();
+    const queue = this.orderedModels(main).map((model) => ({
+      model,
+      attempt: 1,
+      notBefore: 0,
+    }));
+    const attempts = new Map<string, number>();
+    let nextStart = 0;
+    let lastError = 'Aucun modele disponible.';
+
+    try {
+      while (queue.length > 0 || pending.size > 0) {
+        const now = Date.now();
+        if (now >= deadline) {
+          lastError = `Delai depasse. ${lastError}`;
+          break;
+        }
+        queue.sort((a, b) => a.notBefore - b.notBefore);
+        const next = queue[0];
+        const startAt = next ? Math.max(nextStart, next.notBefore) : deadline;
+        if (next && startAt <= now) {
+          queue.shift();
+          attempts.set(next.model, next.attempt);
+          pending.set(
+            next.model,
+            this.request(
+              url,
+              headers,
+              { model: next.model, ...body },
+              stop.signal,
+            )
+              .then((content): Outcome => ({ model: next.model, content }))
+              .catch((error: unknown): Outcome => ({
+                model: next.model,
+                error,
+              })),
+          );
+          nextStart = now + NEXT_MODEL_AFTER_MS;
+          continue;
+        }
+
+        const outcome = await firstOf(
+          [...pending.values()],
+          Math.min(startAt, deadline) - now,
+        );
+        if (!outcome) continue;
+        pending.delete(outcome.model);
+        if (outcome.content !== undefined) return outcome.content;
+        if (outcome.error instanceof ProviderRefusal) throw outcome.error;
+
+        lastError = describe(outcome.error);
+        const noQuota = lastError.includes('(429)');
+        this.setAside(outcome.model, noQuota ? NO_QUOTA_MS : BUSY_MS);
+        nextStart = Date.now();
+        const attempt = attempts.get(outcome.model) ?? 1;
+        if (!noQuota && attempt < MAX_ATTEMPTS_PER_MODEL) {
+          queue.push({
+            model: outcome.model,
+            attempt: attempt + 1,
+            notBefore: Date.now() + RETRY_PAUSE_MS * attempt,
+          });
+        }
+      }
+      throw new AiUnavailableException(lastError);
+    } finally {
+      // Les modeles encore en attente ont ete trop lents.
+      for (const slow of pending.keys()) this.setAside(slow, BUSY_MS);
+      stop.abort();
+    }
+  }
+
+  private setAside(model: string, duration: number): void {
+    this.logger.warn(`${model} indisponible.`);
+    this.unavailableUntil.set(model, Date.now() + duration);
+  }
+
+  /** Les modeles recemment en panne passent apres les autres. */
+  private orderedModels(main: string): string[] {
     const fallbacks = (this.config.get<string>('LLM_FALLBACK_MODELS') ?? '')
       .split(',')
       .map((name) => name.trim())
       .filter(Boolean);
-    const all = [main, ...fallbacks];
-    return all.filter(
-      (name, i) =>
-        i === all.length - 1 ||
-        (this.unavailableUntil.get(name) ?? 0) <= Date.now(),
-    );
+    const all = [...new Set([main, ...fallbacks])];
+    const isBusy = (name: string) =>
+      (this.unavailableUntil.get(name) ?? 0) > Date.now();
+    return [...all.filter((m) => !isBusy(m)), ...all.filter(isBusy)];
   }
 
   private async request(
     url: string,
     headers: Record<string, string>,
     body: Record<string, unknown>,
-    maxAttempts?: number,
+    signal: AbortSignal,
   ): Promise<string> {
     const response = await postJsonWithRetry(
       url,
       headers,
       JSON.stringify(body),
-      maxAttempts === 1 ? FALLBACK_AFTER_MS : 45_000,
+      DEADLINE_MS,
       'LLM',
-      maxAttempts,
+      1,
+      signal,
     );
     const data = (await response.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
     };
     const content = data.choices?.[0]?.message?.content;
-    if (!content) {
-      throw new ServiceUnavailableException('Reponse LLM vide.');
-    }
+    if (!content) throw new AiUnavailableException('Reponse LLM vide.');
     return content;
   }
 }
@@ -198,7 +299,7 @@ export class OpenAiCompatibleEmbeddingProvider implements EmbeddingProvider {
     const model = this.config.get<string>('EMBEDDING_MODEL') ?? '';
 
     if (!baseUrl || !model) {
-      throw new ServiceUnavailableException(
+      throw new AiUnavailableException(
         "Fournisseur d'embeddings non configure (EMBEDDING_BASE_URL et EMBEDDING_MODEL requis).",
       );
     }
@@ -225,7 +326,7 @@ export class OpenAiCompatibleEmbeddingProvider implements EmbeddingProvider {
 
     for (const vec of vectors) {
       if (vec.length !== this.dimensions) {
-        throw new ServiceUnavailableException(
+        throw new AiUnavailableException(
           `Dimension d'embedding recue (${vec.length}) differente de EMBEDDING_DIMENSION (${this.dimensions}).`,
         );
       }

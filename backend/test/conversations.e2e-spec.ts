@@ -542,6 +542,69 @@ describe('Conversations (e2e)', () => {
     expect(body.status).toBe('ANSWERED');
   });
 
+  it('repond de memoire a la meme question sur les memes documents', async () => {
+    await t.indexDocument('Fiche', RESIDENCE, 0.8);
+    const first = await newConversation();
+    const second = await newConversation();
+    for (const { id, sessionId } of [first, second]) {
+      const { body } = await ask(id, sessionId, { content: QUESTION });
+      expect(body).toMatchObject({ status: 'ANSWERED' });
+      expect(body.citations).toHaveLength(1);
+    }
+    expect(t.llm.calls).toHaveLength(1);
+
+    await t.indexDocument('Fiche nouvelle', `${RESIDENCE} Prix : 20 DH.`, 0.9);
+    const third = await newConversation();
+    await ask(third.id, third.sessionId, { content: QUESTION }).expect(201);
+    expect(t.llm.calls).toHaveLength(2);
+  });
+
+  it('met lui-meme en liste les pieces et les etapes du modele', async () => {
+    await t.indexDocument('Fiche', RESIDENCE, 0.8);
+    t.llm.reply = {
+      status: 'ANSWERED',
+      answer: 'Voici la démarche.',
+      pieces: ['Carte nationale (S1)', 'Carte nationale (S1)', 'Justificatif'],
+      steps: ['- Déposer la demande', '2. Retirer le certificat'],
+      citedLabels: ['S1'],
+    };
+    const { id, sessionId } = await newConversation();
+    const { body } = await ask(id, sessionId, { content: QUESTION });
+    expect(body.answer).toBe(
+      [
+        'Voici la démarche.',
+        'Pièces :\n- Carte nationale\n- Justificatif',
+        'Étapes :\n1. Déposer la demande\n2. Retirer le certificat',
+      ].join('\n\n'),
+    );
+  });
+
+  it('retire de la reponse les reperes internes des sources', async () => {
+    await t.indexDocument('Fiche', RESIDENCE, 0.8);
+    t.llm.reply = {
+      status: 'ANSWERED',
+      answer: 'Lwra9 :\n- Livret (S1)\n- Carte [S1, S2].',
+      citedLabels: ['S1'],
+    };
+    const { id, sessionId } = await newConversation();
+    const { body } = await ask(id, sessionId, { content: QUESTION });
+    expect(body.answer).toBe('Lwra9 :\n- Livret\n- Carte.');
+  });
+
+  it('cite une seule fois un document dont plusieurs passages servent', async () => {
+    const long = `${RESIDENCE} ${'Le demandeur habite la commune. '.repeat(50)}`;
+    await t.indexDocument('Certificat de résidence', long, 0.8);
+    t.llm.reply = {
+      status: 'ANSWERED',
+      answer: 'Voir la fiche.',
+      citedLabels: ['S1', 'S2'],
+    };
+    const { id, sessionId } = await newConversation();
+    const { body } = await ask(id, sessionId, { content: QUESTION });
+    expect(t.llm.calls[0].messages.at(-1)!.content).toContain('id="S2"');
+    expect(body.citations).toHaveLength(1);
+  });
+
   describe('demarche absente des documents', () => {
     it('ne cite pas le document d’une autre demarche', async () => {
       await t.indexDocument(

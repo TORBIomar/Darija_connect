@@ -21,9 +21,9 @@ const LANGUAGE_RULES: Record<ReplyLanguage, string> = {
   fr: 'en francais simple',
   ar: 'en arabe standard simple',
   darija_ar:
-    'en darija marocaine naturelle, en lettres arabes simples, pas en arabe standard',
+    'en darija marocaine naturelle, en lettres arabes simples, pas en arabe standard. Traduis tout, etapes comprises : aucune phrase en francais',
   darija_arabizi:
-    'en darija marocaine ecrite uniquement en lettres latines et chiffres (3, 7, 9), comme dans un SMS : « khassk tjib », « m3ak », « lwra9 ». Aucune lettre arabe. Garde en francais les noms de pieces (carte nationale, justificatif de domicile)',
+    "en darija marocaine ecrite uniquement en lettres latines et chiffres (3, 7, 9), comme dans un SMS : « khassk tjib », « m3ak », « lwra9 ». Aucune lettre arabe. Garde en francais les noms de pieces et d'administrations, tels qu'ils sont dans la source, mais ecris les titres et les etapes en darija. Vocabulaire, a n'employer que si la source dit la meme chose : khassk = il faut, jib = apporter, 7et = deposer, khod = retirer, sir = aller a, sini = signer, 3ndek 18 3am = etre majeur, l3onwan = adresse, ch7al = combien",
 };
 
 /** Consigne donnee au modele : le seul code de langue lui fait melanger les ecritures. */

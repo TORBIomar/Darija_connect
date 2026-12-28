@@ -124,10 +124,101 @@ describe('fournisseurs compatibles OpenAI', () => {
       clock.mockRestore();
     });
 
+    it('lance le suivant sans attendre un modele trop lent', async () => {
+      jest.useFakeTimers();
+      try {
+        const aborted: string[] = [];
+        global.fetch = ((url: string, init: RequestInit) => {
+          const body = JSON.parse(init.body as string) as { model: string };
+          requests.push({ url, headers: {}, body });
+          if (body.model === 'principal') {
+            return new Promise((_, reject) =>
+              init.signal!.addEventListener('abort', () => {
+                aborted.push(body.model);
+                reject(new Error('abandon'));
+              }),
+            );
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                choices: [{ message: { content: body.model } }],
+              }),
+            ),
+          );
+        }) as typeof fetch;
+        const llm = new OpenAiCompatibleLlmProvider(config(values));
+        const answer = llm.generate({ messages });
+        await jest.advanceTimersByTimeAsync(5_000);
+        expect(asked()).toEqual(['principal']);
+        await jest.advanceTimersByTimeAsync(2_000);
+        await expect(answer).resolves.toBe('secours-1');
+        expect(aborted).toEqual(['principal']);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('retente les modeles satures pendant qu’un autre reste muet', async () => {
+      jest.useFakeTimers();
+      try {
+        let calls = 0;
+        global.fetch = ((url: string, init: RequestInit) => {
+          const body = JSON.parse(init.body as string) as { model: string };
+          requests.push({ url, headers: {}, body });
+          if (body.model === 'secours-2') {
+            return new Promise((_, reject) =>
+              init.signal!.addEventListener('abort', () =>
+                reject(new Error('abandon')),
+              ),
+            );
+          }
+          const status = ++calls > 2 ? 200 : 503;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                choices: [{ message: { content: body.model } }],
+              }),
+              { status },
+            ),
+          );
+        }) as typeof fetch;
+        const llm = new OpenAiCompatibleLlmProvider(config(values));
+        let answer: string | undefined;
+        void llm.generate({ messages }).then(
+          (value) => (answer = value),
+          () => undefined,
+        );
+        await jest.advanceTimersByTimeAsync(10_000);
+        expect(answer).toBe('principal');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('refait un tour quand tous les modeles sont satures', async () => {
+      jest.useFakeTimers();
+      try {
+        const replies = { principal: 503, 'secours-1': 503, 'secours-2': 503 };
+        serve(replies);
+        const llm = new OpenAiCompatibleLlmProvider(config(values));
+        const answer = llm.generate({ messages });
+        await jest.advanceTimersByTimeAsync(100);
+        expect(asked()).toHaveLength(3);
+        replies['secours-1'] = 200;
+        await jest.advanceTimersByTimeAsync(5_000);
+        await expect(answer).resolves.toBe('secours-1');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('n’essaie pas les autres modeles quand la cle est refusee', async () => {
       serve({ principal: 401 });
       const llm = new OpenAiCompatibleLlmProvider(config(values));
-      await expect(llm.generate({ messages })).rejects.toThrow('401');
+      await expect(llm.generate({ messages })).rejects.toMatchObject({
+        detail: expect.stringContaining('401'),
+      });
       expect(asked()).toEqual(['principal']);
     });
   });

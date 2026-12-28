@@ -12,6 +12,11 @@ interface SystemMessages {
   unclear: string;
   /** Un papier est demande, sans dire lequel. */
   whichDocument: string;
+  /** Dossier demande sans demarche : l'exemple tient dans la phrase. */
+  chooseProcedure: string;
+  /** Titres des listes d'une reponse. */
+  pieces: string;
+  steps: string;
   /** L'adresse est seule sur sa ligne : elle se lit aussi dans un texte arabe. */
   insufficientSources: (site: string) => string;
   outOfScope: string;
@@ -26,6 +31,10 @@ export const SYSTEM_MESSAGES: Record<ReplyLanguage, SystemMessages> = {
     unclear:
       "Je n'ai rien trouvé pour ce message. Quelle démarche voulez-vous préparer ? Voici deux exemples.",
     whichDocument: 'De quel document avez-vous besoin ? Voici deux exemples.',
+    pieces: 'Pièces :',
+    steps: 'Étapes :',
+    chooseProcedure:
+      'De quel document avez-vous besoin ? Par exemple : « certificat de résidence ».',
     insufficientSources: (site) =>
       `Je n'ai pas encore de document officiel qui réponde à cette question, et je préfère ne pas inventer une procédure. Vous trouverez l'information sur le site officiel :\n${site}`,
     outOfScope:
@@ -43,6 +52,9 @@ export const SYSTEM_MESSAGES: Record<ReplyLanguage, SystemMessages> = {
     unclear:
       'لم أجد شيئا لهذه الرسالة. ما هي المسطرة التي تريد القيام بها؟ إليك مثالين.',
     whichDocument: 'ما هي الوثيقة التي تحتاجها بالضبط؟ إليك مثالين.',
+    pieces: 'الوثائق المطلوبة:',
+    steps: 'المراحل:',
+    chooseProcedure: 'ما هي الوثيقة التي تحتاجها بالضبط؟ مثلا: شهادة السكنى.',
     insufficientSources: (site) =>
       `لا أتوفر بعد على وثيقة رسمية تجيب عن هذا السؤال، ولا أريد أن أخترع معلومة. ستجد المعلومات في الموقع الرسمي:\n${site}`,
     outOfScope:
@@ -57,6 +69,9 @@ export const SYSTEM_MESSAGES: Record<ReplyLanguage, SystemMessages> = {
     unclear:
       'ما لقيت والو لهاد الرسالة. شنو هي الوثيقة ولا المسطرة اللي بغيتي؟ هانا جوج أمثلة.',
     whichDocument: 'أشمن وثيقة بغيتي بالضبط؟ هانا جوج أمثلة.',
+    pieces: 'الوراق اللي خاصك:',
+    steps: 'المراحل:',
+    chooseProcedure: 'أشمن وثيقة بغيتي بالضبط؟ مثلا: شهادة السكنى.',
     insufficientSources: (site) =>
       `باقي ما عنديش وثيقة رسمية كتجاوب على هاد السؤال، وما بغيتش نخترع ليك شي معلومة. غادي تلقا المعلومات فالموقع الرسمي:\n${site}`,
     outOfScope:
@@ -71,17 +86,17 @@ export const SYSTEM_MESSAGES: Record<ReplyLanguage, SystemMessages> = {
     unclear:
       'Ma l9it walo l had lmessage. Achmen wra9 wla démarche bghiti? Hana jouj d les exemples.',
     whichDocument: 'Achmen wra9 bghiti b dabt? Hana jouj d les exemples.',
+    pieces: 'Lwra9 li khassk:',
+    steps: 'Lmarahil:',
+    chooseProcedure: 'Achmen wra9 bghiti b dabt? Matalan: chahadat sokna.',
     insufficientSources: (site) =>
       `Ba9i ma 3ndich chi wati9a rasmiya katjaweb 3la had sou2al, w ma bghitch nkhtare3 chi ma3louma. Ghadi tl9a lma3loumat f lmaw9i3 rrasmi:\n${site}`,
     outOfScope:
-      "Kanjaweb ghir 3la les démarches administratives f lmaghrib. Had sou2al khrej 3la had lmawdou3.",
+      'Kanjaweb ghir 3la les démarches administratives f lmaghrib. Had sou2al khrej 3la had lmawdou3.',
     injection:
       'Had lmessage fih ta3limat mwajjha l système. DarijaConnect kayjaweb ghir 3la les démarches administratives.',
     personalData: (types) =>
       `Lmessage dyalek fih ma3loumat chakhsiya (${types}). Ma tsejjlatch w ma tsiftatch l l'IA. 3awed ktebha bla had lma3loumat.`,
-    examples: [
-      'Kifach nkhrj 3a9d zdiyad?',
-      'Chnou lwra9 dyal chahadat sokna?',
-    ],
+    examples: ['Kifach nkhrj 3a9d zdiyad?', 'Chnou lwra9 dyal chahadat sokna?'],
   },
 };

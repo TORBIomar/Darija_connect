@@ -36,7 +36,9 @@ export class DocumentsIngestionService {
   ) {}
 
   private get maxBytes(): number {
-    return Number(this.config.get<string>('MAX_UPLOAD_SIZE_MB') ?? 8) * 1024 * 1024;
+    return (
+      Number(this.config.get<string>('MAX_UPLOAD_SIZE_MB') ?? 8) * 1024 * 1024
+    );
   }
 
   private get staleDays(): number {
@@ -58,7 +60,12 @@ export class DocumentsIngestionService {
         collectedAt: true,
         indexedAt: true,
         source: {
-          select: { name: true, organization: true, officialUrl: true, verified: true },
+          select: {
+            name: true,
+            organization: true,
+            officialUrl: true,
+            verified: true,
+          },
         },
         _count: { select: { chunks: true } },
       },
@@ -128,9 +135,11 @@ export class DocumentsIngestionService {
       );
     }
 
-    const contentHash = createHash('sha256').update(extractedText).digest('hex');
+    const contentHash = createHash('sha256')
+      .update(extractedText)
+      .digest('hex');
     const chunks = this.chunker.splitText(extractedText);
-    const vectors = await this.embeddings.embed(chunks.map((c) => c.content));
+    const vectors = await this.embedChunks(params.title.trim(), chunks);
 
     const document = await this.prisma.document.create({
       data: {
@@ -146,7 +155,12 @@ export class DocumentsIngestionService {
     });
 
     try {
-      await this.insertChunks(document.id, params.title.trim(), chunks, vectors);
+      await this.insertChunks(
+        document.id,
+        params.title.trim(),
+        chunks,
+        vectors,
+      );
       return await this.prisma.document.update({
         where: { id: document.id },
         data: { status: 'INDEXED', indexedAt: new Date() },
@@ -175,7 +189,7 @@ export class DocumentsIngestionService {
     }
 
     const chunks = this.chunker.splitText(doc.rawContent);
-    const vectors = await this.embeddings.embed(chunks.map((c) => c.content));
+    const vectors = await this.embedChunks(doc.title, chunks);
 
     await this.prisma.$transaction(async (tx) => {
       await tx.documentChunk.deleteMany({ where: { documentId: doc.id } });
@@ -221,6 +235,11 @@ export class DocumentsIngestionService {
 
   async deleteDocument(id: string) {
     return this.prisma.document.delete({ where: { id } });
+  }
+
+  /** Le milieu d'un long document ne dit plus de quoi il parle : le titre le rappelle. */
+  private embedChunks(title: string, chunks: Array<{ content: string }>) {
+    return this.embeddings.embed(chunks.map((c) => `${title}\n${c.content}`));
   }
 
   private async insertChunks(
