@@ -10,6 +10,7 @@ import {
   LLM_PROVIDER,
   type LlmGenerateOptions,
 } from '../../src/modules/ai-orchestration/ai-providers.interface';
+import { AnswerCache } from '../../src/modules/ai-orchestration/answer-cache';
 import { DocumentsIngestionService } from '../../src/modules/documents/documents-ingestion.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 
@@ -23,15 +24,17 @@ export function vectorAt(cosine: number): number[] {
   return vector;
 }
 
+const DEFAULT_REPLY = {
+  status: 'ANSWERED',
+  answer: 'Reponse de test.',
+  citedLabels: ['S1'],
+};
+
 /** Remplace le modele de langage : renvoie `reply` et garde les appels recus. */
 export class FakeLlm {
   readonly name = 'fake-llm';
   calls: LlmGenerateOptions[] = [];
-  reply: unknown = {
-    status: 'ANSWERED',
-    answer: 'Reponse de test.',
-    citedLabels: ['S1'],
-  };
+  reply: unknown = DEFAULT_REPLY;
 
   generate(options: LlmGenerateOptions): Promise<string> {
     this.calls.push(options);
@@ -74,6 +77,7 @@ export async function startApp() {
 
   const prisma = app.get(PrismaService);
   const ingestion = app.get(DocumentsIngestionService);
+  const cache = app.get(AnswerCache);
   const throttler = app.get<ThrottlerStorageService>(ThrottlerStorage);
 
   return {
@@ -87,7 +91,9 @@ export async function startApp() {
       await prisma.officialSource.deleteMany();
       // Chaque test est un nouveau visiteur pour la limite de requetes.
       throttler.onApplicationShutdown();
+      cache.clear();
       llm.calls = [];
+      llm.reply = DEFAULT_REPLY;
       embeddings.texts = [];
     },
     async indexDocument(title: string, content: string, cosine: number) {

@@ -66,7 +66,12 @@ export interface MessageResponse {
 }
 
 export interface JourneyResponse {
-  status: "READY" | "INSUFFICIENT_SOURCES" | "PII_WARNING";
+  status:
+    | "READY"
+    | "INSUFFICIENT_SOURCES"
+    | "PII_WARNING"
+    | "OUT_OF_SCOPE"
+    | "CLARIFICATION";
   message?: string;
   journey: null | {
     title: string;

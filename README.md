@@ -86,9 +86,9 @@ Domaines acceptés : `etat_civil`, `documents_courants`, `orientation`.
 | Variable | Rôle | Défaut |
 |---|---|---|
 | `LLM_BASE_URL`, `LLM_MODEL` | Modèle de génération, par une API compatible OpenAI | Google, `gemini-helium` |
-| `LLM_FALLBACK_MODELS` | Modèles de secours, séparés par des virgules, utilisés si le premier est saturé ou met plus de 12 s | `gemini-3.5-flash-lite` |
+| `LLM_FALLBACK_MODELS` | Modèles de secours, séparés par des virgules, lancés si le premier est saturé ou met plus de 6 s ; la première réponse est gardée | `gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemini-3.6-flash` |
 | `LLM_API_KEY` | Clé du fournisseur ([Google AI Studio](https://aistudio.google.com/apikey) pour Gemini) | vide |
-| `LLM_REASONING_EFFORT` | Effort de raisonnement ; vide pour un modèle qui n’en a pas | `medium` |
+| `LLM_REASONING_EFFORT` | Effort de raisonnement ; vide pour un modèle qui n’en a pas | `low` |
 | `LLM_TEMPERATURE` | Température ; vide, le fournisseur décide | vide |
 | `EMBEDDING_API_KEY` | Clé des embeddings ; vide, celle du modèle sert | vide |
 | `EMBEDDING_MODEL` | Modèle d’embeddings | `gemini-embedding-001` |

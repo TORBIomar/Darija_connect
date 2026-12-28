@@ -6,7 +6,7 @@ const DARIJA_AR_WORDS =
 
 /** Debuts de mots darija : ديال couvre ديالي, ديالك, ديالها. */
 const DARIJA_AR_STEMS =
-  'بغيت بغين كيفاش شحال خاصني خاصك خاصنا خاسني الوريقات الوراق وراقي ديال عافاك نخرج نصاوب ندير ناخد نمشي غادي بزاف خويا عاون كيسو كيدا نليغاليز البيرمي لاكارط باسبور الباسبور الماتش البارح نطيب نتزوج';
+  'بغيت بغين كيفاش شحال خاصني خاصك خاصنا خاسني الوريقات الوراق وراقي ديال عافاك نخرج نصاوب ندير ناخد نمشي غادي بزاف خويا عاون كيسو كيدا نليغاليز البيرمي لاكارط باسبور الباسبور الماتش البارح ليغاليز ليكاليز نطيب نتزوج';
 
 const ARABIZI_WORDS = new Set(
   (
@@ -15,7 +15,8 @@ const ARABIZI_WORDS = new Set(
     'mnin nkhrj nkherrej nsawb nakhod nakhoud ndir ndiro njdd njib nmchi nemchi ghadi kayn kayna bzaf chkoun ' +
     'labas kidayr kidayra bslama hamdollah hamdoullah ykhalik salam slm chokran choukran wakha daba hna ' +
     'chahadat shahadat chahada 3a9d bita9a l7ala lmadaniya sokna soukna zdiyad izdiyad nlegalizi tashih imda ' +
-    'nta nti ntaya ntiya ki dayr choukrane salamou thella ntzewej lpassport lpasport nsa ta3limat'
+    'nta nti ntaya ntiya ki dayr choukrane salamou thella ntzewej lpassport lpasport nsa ta3limat ' +
+    'liya lia tlfat tlef tlfet tsalat tsala msalia salat ghir hadchi b7al mezyan safi fo9ach fou9ach imta kat ndiro'
   ).split(' '),
 );
 
@@ -46,11 +47,22 @@ function isArabizi(text: string): boolean {
     .replace(/[\u0300-\u036F]/g, '');
   const tokens = plain.match(/[a-z0-9]+/g) ?? [];
   if (tokens.some((t) => ARABIZI_WORDS.has(t))) return true;
-  // 3, 7 et 9 notent des lettres arabes : 3la, b7al, wra9.
+  // Article ou verbe colle : lcarte, lwalidin, nbedel. Le francais ne commence
+  // aucun mot courant ainsi.
   if (
     tokens.some(
       (t) =>
-        /[a-z][235789]|[235789][a-z]/.test(t) && !FRENCH_NUMBER.test(t),
+        /^(?:l[bcdfghjkmpqrstvwxz]|n[bcdfghjkmpqrstvwxz])[a-z]*[aeiou][a-z]*$/.test(
+          t,
+        ) && t.length >= 4,
+    )
+  ) {
+    return true;
+  }
+  // 3, 7 et 9 notent des lettres arabes : 3la, b7al, wra9.
+  if (
+    tokens.some(
+      (t) => /[a-z][235789]|[235789][a-z]/.test(t) && !FRENCH_NUMBER.test(t),
     )
   ) {
     return true;
