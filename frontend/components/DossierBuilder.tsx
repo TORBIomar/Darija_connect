@@ -36,7 +36,7 @@ function showFolder(focus: boolean) {
 export function DossierBuilder() {
   const [query, setQuery] = useState("");
   const [queryError, setQueryError] = useState<string | null>(null);
-  const [language, setLanguage] = useStored("dc_dossier_language", "fr");
+  const [language, setLanguage] = useStored("dc_dossier_language", "auto");
   const [stored] = useStored<Shelf | null>(SHELF_KEY, null);
   const [legacy, clearLegacy] = useStored<LegacyDossier | null>(LEGACY_KEY, null);
   const [toDelete, setToDelete] = useState<Dossier | null>(null);
@@ -124,7 +124,7 @@ export function DossierBuilder() {
           <label htmlFor="langue-dossier" className="mb-1 block font-medium">
             Langue du dossier
           </label>
-          <LanguageSelect id="langue-dossier" value={language} onChange={setLanguage} />
+          <LanguageSelect id="langue-dossier" allowAuto value={language} onChange={setLanguage} />
         </div>
         <button type="submit" className="bouton md:mt-[1.85rem]" aria-disabled={loading}>
           {loading ? "Préparation…" : "Préparer le dossier"}
@@ -134,7 +134,12 @@ export function DossierBuilder() {
       <div className="mt-6 empty:hidden" aria-live="polite">
         {error && <ErrorNote onRetry={() => void prepare()}>{error}</ErrorNote>}
         {notice && (
-          <p className="max-w-[65ch] border-s-4 border-contour bg-feuille px-4 py-3"><LinkedText text={notice} /></p>
+          <p
+            dir="auto"
+            className="max-w-[65ch] whitespace-pre-wrap border-s-4 border-contour bg-feuille px-4 py-3"
+          >
+            <LinkedText text={notice} />
+          </p>
         )}
       </div>
 
@@ -292,7 +297,7 @@ function Folder({
                 {journey.steps.map((step, index) => (
                   <li key={`${index}-${step.title}`} className="ps-1">
                     <span className="font-medium">{step.title}</span>
-                    <p className="text-gris">{step.detail}</p>
+                    {step.detail && <p className="text-gris">{step.detail}</p>}
                   </li>
                 ))}
               </ol>
